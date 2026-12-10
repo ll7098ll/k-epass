@@ -19,6 +19,8 @@ export default function PolicyDetailModal({
 }) {
   if (!policy) return null;
 
+  const isAiAnalyzed = policy.analysis_source === 'llm';
+
   const handleCopyLink = () => {
     navigator.clipboard.writeText(policy.url);
     alert('공식 원문 URL이 클립보드에 복사되었습니다.');
@@ -42,6 +44,25 @@ export default function PolicyDetailModal({
             )}
             {policy.school_level && policy.school_level !== '전체' && (
               <span className="ticker-meta-pill">{policy.school_level}</span>
+            )}
+            <span
+              className="ticker-meta-pill"
+              style={{
+                backgroundColor: isAiAnalyzed ? '#eef2ff' : 'var(--save-bg-subtle)',
+                color: isAiAnalyzed ? '#4338ca' : 'var(--save-text-muted)',
+                border: isAiAnalyzed ? '1px solid #c7d2fe' : '1px dashed var(--save-border)',
+                fontWeight: 600
+              }}
+            >
+              {isAiAnalyzed ? 'AI 분석' : '규칙 분류 (AI 미분석)'}
+            </span>
+            {policy.is_sample && (
+              <span
+                className="ticker-meta-pill"
+                style={{ backgroundColor: '#fef3c7', color: '#92400e', border: '1px solid #fcd34d', fontWeight: 700 }}
+              >
+                시연 샘플
+              </span>
             )}
           </div>
 
@@ -93,10 +114,15 @@ export default function PolicyDetailModal({
             {policy.translated_title || policy.title}
           </h2>
 
-          {/* 영문 원문 제목 (해외 정책인 경우) */}
+          {/* 영문 원문 제목 또는 미번역 안내 (해외 정책인 경우) */}
           {policy.lang !== 'ko' && policy.translated_title && (
             <div style={{ fontSize: '13px', color: 'var(--save-text-muted)', fontStyle: 'italic' }}>
               [Original Title] {policy.title}
+            </div>
+          )}
+          {policy.lang !== 'ko' && !policy.translated_content && (
+            <div style={{ fontSize: '12px', color: 'var(--save-text-muted)' }}>
+              ※ AI 번역이 수행되지 않아 원문 그대로 표시됩니다.
             </div>
           )}
 
@@ -104,8 +130,10 @@ export default function PolicyDetailModal({
           {policy.summary_3lines && (
             <div className="card-ai-summary-box" style={{ padding: '12px 14px' }}>
               <div className="ai-summary-label" style={{ marginBottom: '8px' }}>
-                <FileCheck size={14} style={{ color: 'var(--save-primary-blue)' }} />
-                <span style={{ fontSize: '12px' }}>주요 정책 요약 (4대 항목)</span>
+                <FileCheck size={14} style={{ color: isAiAnalyzed ? 'var(--save-primary-blue)' : 'var(--save-text-muted)' }} />
+                <span style={{ fontSize: '12px' }}>
+                  {isAiAnalyzed ? 'AI 심층 요약 (4대 항목)' : '원문 발췌 (AI 미분석)'}
+                </span>
               </div>
               <div className="ai-summary-lines">
                 {policy.summary_3lines.split('\n').filter(l => l.trim()).map((line, idx) => (

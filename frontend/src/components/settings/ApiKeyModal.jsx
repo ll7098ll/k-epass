@@ -13,7 +13,7 @@ import {
   RefreshCw
 } from 'lucide-react';
 
-const API_BASE = "http://localhost:8000";
+import { API_BASE } from '../../api/client';
 
 const AVAILABLE_MODELS = [
   { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash Lite (기본 권장 · 초고속/경량)" },
@@ -80,7 +80,7 @@ export default function ApiKeyModal({
       });
       const data = await res.json();
       setTestResult(data);
-    } catch (err) {
+    } catch {
       setTestResult({ valid: false, message: '서버와 통신할 수 없습니다. 백엔드 서버가 켜져 있는지 확인해 주세요.' });
     } finally {
       setIsTesting(false);

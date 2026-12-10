@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import { 
-  Settings, 
   ArrowLeft, 
   Save, 
   RefreshCw, 
@@ -15,17 +14,14 @@ import {
   Activity, 
   Layers, 
   Sliders, 
-  Globe, 
-  FileText, 
   Database, 
   Check, 
-  Info,
   Clock,
   Zap,
   Server
 } from 'lucide-react';
 
-const API_BASE = "http://localhost:8000";
+import { API_BASE } from '../../api/client';
 
 const AVAILABLE_MODELS = [
   { 
@@ -434,7 +430,7 @@ export default function EngineSettingsPage({
                 공공데이터 보안 및 BYOK(Bring Your Own Key) 원칙 준수
               </div>
               <div style={{ fontSize: '12.5px', lineHeight: 1.5, color: 'var(--save-text-secondary)' }}>
-                등록하신 Gemini API 키는 백엔드 데이터베이스에 일체 영구 저장되지 않으며, 사용자의 웹 브라우저 로컬 저장소(<code style={{ padding: '1px 5px', background: 'rgba(0,0,0,0.06)', borderRadius: '4px' }}>localStorage</code>)에만 격리 보관됩니다. 모든 API 호출 시 암호화된 헤더를 통해 일회성으로 통신합니다.
+                등록하신 Gemini API 키는 백엔드 데이터베이스에 저장되지 않으며, 로컬 브라우저 저장소(<code style={{ padding: '1px 5px', background: 'rgba(0,0,0,0.06)', borderRadius: '4px' }}>localStorage</code>)에만 보관됩니다. 로컬 전용 서버(127.0.0.1)로 요청 시 일회성 헤더로 전달됩니다.
               </div>
             </div>
           </div>

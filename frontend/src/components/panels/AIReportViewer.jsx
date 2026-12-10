@@ -103,7 +103,20 @@ export default function AIReportViewer({
             </div>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11.5px', color: 'var(--save-text-muted)', marginBottom: '12px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '11.5px', color: 'var(--save-text-muted)', marginBottom: '12px' }}>
+            <span
+              style={{
+                padding: '2px 7px',
+                borderRadius: '4px',
+                fontSize: '11px',
+                fontWeight: 600,
+                backgroundColor: selectedReport.report_source === 'llm' ? '#eef2ff' : '#fef3c7',
+                color: selectedReport.report_source === 'llm' ? '#4338ca' : '#92400e',
+                border: selectedReport.report_source === 'llm' ? '1px solid #c7d2fe' : '1px solid #fcd34d'
+              }}
+            >
+              {selectedReport.report_source === 'llm' ? 'AI 종합 분석' : '기초 집계 (AI 미연결)'}
+            </span>
             <Calendar size={12} />
             <span>보고 일자: {selectedReport.report_date}</span>
           </div>

@@ -8,7 +8,6 @@ function parseInline(text) {
 
   // 정규식 토큰 분할: **볼드**, `코드`
   const tokens = [];
-  let remaining = text;
 
   const regex = /(\*\*.*?\*\*|`.*?`)/g;
   let lastIndex = 0;

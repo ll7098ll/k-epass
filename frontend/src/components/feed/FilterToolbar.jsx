@@ -1,5 +1,5 @@
 import React from 'react';
-import { RefreshCw, SlidersHorizontal, Download, Calendar } from 'lucide-react';
+import { RefreshCw, SlidersHorizontal, Download } from 'lucide-react';
 
 export default function FilterToolbar({
   categories,

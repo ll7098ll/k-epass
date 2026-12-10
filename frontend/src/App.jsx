@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { ArrowUp, CheckCircle2, AlertCircle } from 'lucide-react';
 
 // 1. PC 전용 컴포넌트
@@ -14,10 +14,8 @@ import MobileFilterSheet from './components/feed/MobileFilterSheet';
 // 3. 공통 모달
 import PolicyDetailModal from './components/feed/PolicyDetailModal';
 import AIReportModal from './components/panels/AIReportModal';
-import ApiKeyModal from './components/settings/ApiKeyModal';
 import EngineSettingsPage from './components/settings/EngineSettingsPage';
-
-const API_BASE = "http://localhost:8000";
+import { API_BASE } from './api/client';
 
 export default function App() {
   // 1. 테마 상태 (기본값: 라이트 모드)
@@ -41,7 +39,6 @@ export default function App() {
   const [geminiModel, setGeminiModel] = useState(() => {
     return localStorage.getItem('eduradar_gemini_model') || 'gemini-3.5-flash-lite';
   });
-  const [isApiKeyModalOpen, setIsApiKeyModalOpen] = useState(false);
 
   // 공통 AI 요청 헤더 헬퍼
   const getAiHeaders = useCallback(() => {
@@ -126,11 +123,21 @@ export default function App() {
 
   // 8. 검색 및 다차원 필터 상태
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('전체');
   const [selectedRegion, setSelectedRegion] = useState('전체');
   const [selectedSchoolLevel, setSelectedSchoolLevel] = useState('전체');
   const [selectedDaysAgo, setSelectedDaysAgo] = useState(null);
   const [sortOrder, setSortOrder] = useState('latest');
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearchQuery(searchQuery);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
+  const docsAbortRef = useRef(null);
 
   const categories = ["전체", "초중등교육", "고등교육", "AI/디지털 교육", "교육 복지/늘봄", "교권/안전", "글로벌 교육동향"];
   const schoolLevels = ["전체", "유아/보육", "초등", "중고등", "대학/고등교육", "평생/직업"];
@@ -207,6 +214,12 @@ export default function App() {
   }, []);
 
   const fetchDocuments = useCallback(async () => {
+    if (docsAbortRef.current) {
+      docsAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    docsAbortRef.current = controller;
+
     setLoadingDocs(true);
     try {
       const params = new URLSearchParams();
@@ -215,20 +228,25 @@ export default function App() {
       if (selectedSchoolLevel && selectedSchoolLevel !== "전체") params.append("school_level", selectedSchoolLevel);
       if (selectedDaysAgo) params.append("days_ago", selectedDaysAgo);
       if (sortOrder) params.append("sort_by", sortOrder);
-      if (searchQuery.trim()) params.append("search", searchQuery.trim());
+      if (debouncedSearchQuery.trim()) params.append("search", debouncedSearchQuery.trim());
 
-      const res = await fetch(`${API_BASE}/api/documents?${params.toString()}`);
+      const res = await fetch(`${API_BASE}/api/documents?${params.toString()}`, {
+        signal: controller.signal
+      });
       if (res.ok) {
         const data = await res.json();
         setDocuments(data);
       }
     } catch (err) {
+      if (err?.name === 'AbortError') return;
       console.error("문서 목록 조회 실패", err);
       showStatus("정책 보도자료 목록을 불러오지 못했습니다.", "error");
     } finally {
-      setLoadingDocs(false);
+      if (docsAbortRef.current === controller) {
+        setLoadingDocs(false);
+      }
     }
-  }, [selectedCategory, selectedRegion, selectedSchoolLevel, selectedDaysAgo, sortOrder, searchQuery]);
+  }, [selectedCategory, selectedRegion, selectedSchoolLevel, selectedDaysAgo, sortOrder, debouncedSearchQuery]);
 
   const fetchReports = useCallback(async () => {
     try {
@@ -236,14 +254,14 @@ export default function App() {
       if (res.ok) {
         const data = await res.json();
         setReports(data);
-        if (data.length > 0 && !selectedReport) {
-          setSelectedReport(data[0]);
+        if (data.length > 0) {
+          setSelectedReport(prev => prev || data[0]);
         }
       }
     } catch (err) {
       console.error("리포트 목록 조회 실패", err);
     }
-  }, [selectedReport]);
+  }, []);
 
   useEffect(() => {
     fetchStats();
@@ -254,21 +272,48 @@ export default function App() {
     fetchDocuments();
   }, [fetchDocuments]);
 
-  // 데이터 동기화 수집 트리거 (개인 API 키 및 모델 헤더 반영)
+  // 데이터 동기화 수집 트리거 (중복 실행 방지 + /api/collect/status 완료 폴링)
   const triggerCollection = async () => {
+    if (isCollecting) return;
     setIsCollecting(true);
     showStatus(`교육부 및 16개 시도교육청, 해외 공식 채널로부터 최신 정책 데이터를 동기화하는 중입니다...`, "info");
     try {
-      await fetch(`${API_BASE}/api/collect?mock=false`, { 
+      const res = await fetch(`${API_BASE}/api/collect?mock=false`, { 
         method: "POST",
         headers: getAiHeaders()
       });
-      showStatus("정책 데이터 동기화 파이프라인이 정상 가동되었습니다.", "success");
-      setTimeout(() => {
-        fetchDocuments();
-        fetchStats();
-        setIsCollecting(false);
-      }, 4000);
+      const data = await res.json().catch(() => ({}));
+      if (data.started === false) {
+        showStatus(data.message || "이미 수집이 진행 중입니다.", "info");
+      }
+
+      const pollStatus = async () => {
+        try {
+          const stRes = await fetch(`${API_BASE}/api/collect/status`);
+          if (!stRes.ok) {
+            setIsCollecting(false);
+            return;
+          }
+          const st = await stRes.json();
+          if (st.running) {
+            setTimeout(pollStatus, 3000);
+          } else {
+            await Promise.all([fetchDocuments(), fetchStats()]);
+            setIsCollecting(false);
+            if (st.last_error) {
+              showStatus(`동기화 중 오류가 발생했습니다: ${st.last_error}`, "error");
+            } else {
+              const failCnt = Array.isArray(st.failed_sources) ? st.failed_sources.length : 0;
+              const failNote = failCnt > 0 ? ` · 미수집 ${failCnt}개 기관` : '';
+              showStatus(`정책 데이터 동기화 완료 (신규 ${st.added_count ?? 0}건 수집${failNote})`, "success");
+            }
+          }
+        } catch {
+          setIsCollecting(false);
+        }
+      };
+
+      setTimeout(pollStatus, 3000);
     } catch {
       showStatus("데이터 동기화 요청 전달에 실패했습니다.", "error");
       setIsCollecting(false);
@@ -343,7 +388,7 @@ export default function App() {
 
   // 상단 속보 아이템
   const topBriefings = documents
-    .filter(d => d.source_name.includes('교육부') || (d.summary_3lines && d.summary_3lines.length > 30))
+    .filter(d => (d.source_name || '').includes('교육부') || (d.summary_3lines && d.summary_3lines.length > 30))
     .slice(0, 4);
 
   // 스크랩 뷰 선택 시 표시할 문서 목록
@@ -560,18 +605,7 @@ export default function App() {
         />
       )}
 
-      {/* 8. Gemini API 모델 & 키 설정 모달 */}
-      <ApiKeyModal
-        isOpen={isApiKeyModalOpen}
-        onClose={() => setIsApiKeyModalOpen(false)}
-        apiKey={geminiApiKey}
-        setApiKey={setGeminiApiKey}
-        model={geminiModel}
-        setModel={setGeminiModel}
-        onSaveSuccess={(msg) => showStatus(msg, 'success')}
-      />
-
-      {/* 9. 상태 토스트 알림 */}
+      {/* 8. 상태 토스트 알림 */}
       {statusToast && (
         <div className={`status-toast ${statusToast.type}`}>
           {statusToast.type === 'success' ? (

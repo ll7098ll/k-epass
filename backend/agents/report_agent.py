@@ -1,6 +1,11 @@
 import os
 import datetime
-from agents.agent_factory import get_generative_model, DEFAULT_GEMINI_MODEL
+from collections import Counter
+from agents.agent_factory import generate_content_with_fallback, resolve_api_key, DEFAULT_GEMINI_MODEL
+
+SOURCE_LLM = "llm"
+SOURCE_RULE = "rule"
+
 
 class ReportAgent:
     def __init__(self, api_key: str = None, model_name: str = DEFAULT_GEMINI_MODEL):
@@ -14,20 +19,35 @@ class ReportAgent:
         api_key: str = None,
         model_name: str = None
     ) -> str:
+        """하위 호환용: 리포트 마크다운 문자열만 반환"""
+        report_md, _ = self.generate_report_with_source(
+            documents, theme=theme, api_key=api_key, model_name=model_name
+        )
+        return report_md
+
+    def generate_report_with_source(
+        self,
+        documents: list,
+        theme: str = "전체 종합",
+        api_key: str = None,
+        model_name: str = None
+    ) -> tuple[str, str]:
         """
-        수집된 최신 교육정책 문서를 종합하여,
-        국가 교육 씽크탱크 수준의 심층 '전략 교육정책 인텔리전스 리포트'를 생성합니다.
+        수집된 최신 교육정책 문서를 종합하여 전략 리포트를 생성하고
+        (markdown, report_source) 튜플을 반환합니다.
+        report_source는 'llm' 또는 'rule'(AI 미연결 기초 집계)입니다.
         """
         if not documents:
-            return f"# [{theme} 교육정책 인텔리전스 리포트]\n\n수집된 최신 정책 데이터가 존재하지 않습니다."
+            return (
+                f"# [{theme} 교육정책 인텔리전스 리포트]\n\n수집된 최신 정책 데이터가 존재하지 않습니다.",
+                SOURCE_RULE,
+            )
 
         active_key = api_key or self.api_key
         active_model_name = model_name or self.model_name
 
-        model, resolved_model = get_generative_model(active_key, active_model_name)
-
-        if not model:
-            return self._mock_report(documents, theme)
+        if not resolve_api_key(active_key):
+            return self._factual_digest_report(documents, theme), SOURCE_RULE
 
         # 문서 세부 내용 요약 구성
         doc_details = []
@@ -89,79 +109,76 @@ class ReportAgent:
 """
 
         try:
-            response = model.generate_content(prompt)
-            if response and response.text:
-                return response.text
-            return self._mock_report(documents, theme)
+            response_text, resolved_model = generate_content_with_fallback(
+                prompt,
+                api_key=active_key,
+                model_name=active_model_name,
+            )
+            if response_text:
+                return response_text, SOURCE_LLM
+            return self._factual_digest_report(documents, theme), SOURCE_RULE
         except Exception as e:
-            print(f"[ReportAgent] LLM generation error with model {resolved_model}: {e}. Falling back to Official Mock Report.")
-            return self._mock_report(documents, theme)
+            print(f"[ReportAgent] LLM generation error: {e}. Falling back to factual digest.")
+            return self._factual_digest_report(documents, theme), SOURCE_RULE
 
-    def _mock_report(self, documents: list, theme: str = "전체 종합") -> str:
+    def _factual_digest_report(self, documents: list, theme: str = "전체 종합") -> str:
+        """
+        AI 엔진 미연결 또는 호출 실패 시, 허구 분석 문구를 지어내지 않고
+        실제 수집 문서의 집계와 목록만 사실 기반으로 정리한 기초 보고서를 반환합니다.
+        """
         today_str = datetime.date.today().strftime('%Y년 %m월 %d일')
 
+        cat_counter = Counter()
+        impact_counter = Counter()
         domestic_items = []
         international_items = []
 
         for doc in documents:
             title = getattr(doc, 'translated_title', None) or getattr(doc, 'title', '')
-            source = getattr(doc, 'source_name', '')
-            content = getattr(doc, 'translated_content', None) or getattr(doc, 'content', '')
-            region = getattr(doc, 'region', '')
+            source = getattr(doc, 'source_name', '출처 미상')
+            region = getattr(doc, 'region', '') or '기타'
+            category = getattr(doc, 'category', None) or '미분류'
+            impact = getattr(doc, 'impact_level', None) or 'MEDIUM'
+            pub = getattr(doc, 'published_at', None)
+            pub_str = pub.strftime('%Y-%m-%d') if hasattr(pub, 'strftime') else ''
 
-            snippet = f"  - [{source} / {region}] {title}: {content[:130]}..."
+            cat_counter[category] += 1
+            impact_counter[impact] += 1
+
+            date_prefix = f" ({pub_str})" if pub_str else ""
+            bullet = f"- **[{source} / {region}]** {title}{date_prefix} · 분류: {category}"
             if region.startswith("해외") or region.startswith("국제기구") or getattr(doc, 'lang', 'ko') != 'ko':
-                international_items.append(snippet)
+                international_items.append(bullet)
             else:
-                domestic_items.append(snippet)
+                domestic_items.append(bullet)
 
-        domestic_str = "\n".join(domestic_items[:6]) if domestic_items else "  - 최신 국내 정책 보도자료 분석 진행 중"
-        international_str = "\n".join(international_items[:4]) if international_items else "  - 최신 국외 교육 정책 자료 분석 진행 중"
+        cat_rows = "\n".join(
+            f"| {cat} | {cnt}건 |" for cat, cnt in cat_counter.most_common()
+        ) or "| 데이터 없음 | 0건 |"
 
-        report_md = f"""# [교육정책 동향 및 이슈 종합 분석 보고서] ({today_str})
+        domestic_str = "\n".join(domestic_items[:15]) if domestic_items else "- 해당 조건에 수집된 국내 문서가 없습니다."
+        international_str = "\n".join(international_items[:10]) if international_items else "- 해당 조건에 수집된 국외 문서가 없습니다."
 
-## Ⅰ. 정책 환경 및 거시 아젠다 분석
-■ 정책 추진 배경 및 총괄 기조
-○ 미래 사회 대비 공교육 책임성 강화 및 교육 격차 해소를 위한 다각적 정책 전환 가속화
-○ 초등 단계 공교육 책임 돌봄, 지능정보사회 대비 디지털 역량 강화, 안전한 교육활동 보호 중심 개편 지속
+        return f"""# [교육정책 기초 집계 보고서 - {theme}] ({today_str})
 
-■ 주요 아젠다별 비교 분석표
-| 핵심 아젠다 | 정부 및 교육청 주요 추진 기조 | 현장 쟁점 및 파급 영향 |
-| :--- | :--- | :--- |
-| **디지털·인공지능 교육** | 교원 연수 내실화, 미래형 교육과정 연계 및 인프라 구축 | 학교 현장 기기 관리 부담 및 개인정보 보호 규정 정비 (중요도: 상) |
-| **공교육 책임 돌봄** | 늘봄학교 운영 단계적 확대 및 지역 거점형 돌봄 체계 구축 | 전담 행정인력 배치 안정성 및 학교 유휴공간 확보 (중요도: 중) |
-| **교육활동 및 교권 보호** | 교권 전담 법률지원단 운영, 악성 민원 단일 대응창구 개설 | 분쟁 발생 시 신속 지원 체계 실효성 확보 (중요도: 상) |
+> **안내 (AI 미연결 기초 집계)**: Gemini AI 분석 엔진이 연결되지 않아 심층 분석 대신 수집된 {len(documents)}건의 실제 문서 메타데이터를 사실 기반으로 집계했습니다. 심층 정책 제언 및 비교 분석을 생성하려면 상단 설정에서 Gemini API 키를 연결해 주세요.
+
+## Ⅰ. 수집 현황 집계
+| 정책 분야 | 수집 건수 |
+| :--- | :--- |
+{cat_rows}
+
+- 총 분석 대상: **{len(documents)}건** (국내 {len(domestic_items)}건 · 국외 {len(international_items)}건)
+- 중요도 분포: 상(HIGH) {impact_counter.get('HIGH', 0)}건 · 중(MEDIUM) {impact_counter.get('MEDIUM', 0)}건 · 일반(LOW) {impact_counter.get('LOW', 0)}건
 
 ---
 
-## Ⅱ. 중앙 및 시도교육청별 정책 추진 현황
-■ 교육부 중앙 및 16개 시도교육청 주요 추진 사업
-○ 수도권 교육청(서울·경기·인천)을 중심으로 교원 심리·법률 원스톱 지원 및 미래형 학교 공간 재구조화 선도적 추진
-○ 지방 교육청의 경우 지역 특성을 고려한 거점형 늘봄센터 모델 구축 및 기초학력 보장 체계 마련에 집중
-
-■ 수집 보도자료 기반 세부 추진 사업 현황
+## Ⅱ. 국내 수집 문서 목록 (교육부 및 시도교육청)
 {domestic_str}
 
 ---
 
-## Ⅲ. 국외 주요국 유사 정책 및 시사점
-■ 해외 주요국 교육정책 동향
+## Ⅲ. 국외 수집 문서 목록 (해외 교육당국 및 국제기구)
 {international_str}
-
-■ 국내 정책 시사점
-○ **미국 연방교육부(ED) 데이터 거버넌스**: 학교 현장 에듀테크 적용 시 학생 개인정보 유출 방지를 위한 엄격한 가이드라인 준용 필요
-○ **영국 교육부(DfE) 사이버 안전 지원**: 단순 인프라 보급을 넘어 안전한 디지털 환경 이용 교육과 사전 예방 프로토콜 선제 수립 권고
-
----
-
-## Ⅳ. 현장 파급효과 및 단계별 정책 제언
-■ 단기 실행 과제 (1~3개월 내)
-- 단위 학교별 늘봄학교 전담 행정 체계 구축 이행 점검 실시
-- 교육청 단위 교원 법률지원관 전담 배치 및 핫라인 안내 강화
-
-■ 중장기 제도 정비 과제 (6개월~1년 이상)
-- 시도교육청 간 디지털 교육 인프라 격차 완화를 위한 공동 지원단 운영
-- 지자체-교육청-지역사회 연계 교육발전특구 모델 안착 및 법적 근거 보완
 """
-        return report_md
 

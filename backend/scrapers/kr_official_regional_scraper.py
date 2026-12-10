@@ -403,7 +403,7 @@ class KrOfficialRegionalScraper(BaseScraper):
         try:
             r = requests.get(feed_url, headers=BROWSER_HEADERS, verify=False, timeout=8)
             if r.status_code != 200:
-                return self.get_mock_data()
+                return self.fail(f"대체 피드 응답 상태 {r.status_code}")
 
             root = ET.fromstring(r.content)
             items = root.findall('.//item')
@@ -434,7 +434,8 @@ class KrOfficialRegionalScraper(BaseScraper):
                     content = desc_soup.get_text(strip=True)
 
                 if not content or len(content) < 30:
-                    content = f"[{self.office_name} 보도자료] {clean_title} 관련 주요 추진 세부 내용입니다. 관내 학생 및 학부모, 교원을 대상으로 지원을 강화합니다."
+                    # 본문을 지어내지 않고, 미수집 사실을 그대로 표기
+                    content = f"[{self.office_name}] {clean_title}\n(본문 미수집 - 원문 링크에서 확인하십시오.)"
 
                 posts.append({
                     "title": clean_title,
@@ -447,7 +448,8 @@ class KrOfficialRegionalScraper(BaseScraper):
                     "attachment_url": None,
                     "attachment_name": None
                 })
+            if not posts:
+                return self.fail("대체 피드에 항목 없음")
             return posts
         except Exception as e:
-            print(f"[KrOfficialRegionalScraper] Fallback error for {self.office_name}: {e}")
-            return self.get_mock_data()
+            return self.fail(f"대체 피드 오류: {e}")

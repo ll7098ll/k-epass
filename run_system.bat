@@ -70,6 +70,6 @@ echo.
 :: 3초 후 브라우저 열기 (백그라운드)
 start /b cmd /c "timeout /t 3 /nobreak >nul && start http://localhost:8000"
 
-:: 서버 실행
+:: 서버 실행 (로컬 전용 127.0.0.1 바인딩)
 cd backend
-python -m uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+python -m uvicorn main:app --host 127.0.0.1 --port 8000

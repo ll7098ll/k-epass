@@ -35,8 +35,7 @@ class KrMinistryOfficialScraper(BaseScraper):
         try:
             res = requests.get(self.base_url, headers=HEADERS, verify=False, timeout=10)
             if res.status_code != 200:
-                print(f"[KrMinistryOfficialScraper] Failed to fetch MOE list: status {res.status_code}")
-                return self.get_mock_data()
+                return self.fail(f"목록 응답 상태 {res.status_code}")
 
             soup = BeautifulSoup(res.text, 'html.parser')
             rows = soup.select('table tbody tr')
@@ -119,13 +118,12 @@ class KrMinistryOfficialScraper(BaseScraper):
                 })
 
             if not posts:
-                return self.get_mock_data()
+                return self.fail("목록에서 게시물을 찾지 못함 (페이지 구조 변경 가능성)")
             print(f"[KrMinistryOfficialScraper] Successfully collected {len(posts)} official MOE documents.")
             return posts
 
         except Exception as e:
-            print(f"[KrMinistryOfficialScraper] Error: {e}")
-            return self.get_mock_data()
+            return self.fail(str(e))
 
 
 ALL_16_REGIONAL_OFFICES = [
@@ -169,8 +167,7 @@ class KrLocalOfficeScraper(BaseScraper):
         try:
             r = requests.get(self.base_url, headers=HEADERS, verify=False, timeout=8)
             if r.status_code != 200:
-                print(f"[KrLocalOfficeScraper] {self.source_name} feed status: {r.status_code}")
-                return self.get_mock_data()
+                return self.fail(f"피드 응답 상태 {r.status_code}")
 
             root = ET.fromstring(r.content)
             items = root.findall('.//item')
@@ -201,7 +198,8 @@ class KrLocalOfficeScraper(BaseScraper):
                     content = desc_soup.get_text(strip=True)
 
                 if not content or len(content) < 30:
-                    content = f"[{self.source_name} 보도자료] {clean_title} 관련 주요 추진 세부 내용입니다. 관내 학생 및 학부모, 교원을 대상으로 지원을 강화합니다."
+                    # 본문을 지어내지 않고, 미수집 사실을 그대로 표기
+                    content = f"[{self.source_name}] {clean_title}\n(본문 미수집 - 원문 링크에서 확인하십시오.)"
 
                 posts.append({
                     "title": clean_title,
@@ -216,14 +214,13 @@ class KrLocalOfficeScraper(BaseScraper):
                 })
 
             if not posts:
-                return self.get_mock_data()
+                return self.fail("피드에 항목 없음")
 
             print(f"[KrLocalOfficeScraper] Collected {len(posts)} articles for {self.source_name} ({self.region}).")
             return posts
 
         except Exception as e:
-            print(f"[KrLocalOfficeScraper] Error for {self.source_name}: {e}")
-            return self.get_mock_data()
+            return self.fail(str(e))
 
 def get_all_16_regional_scrapers(mock_mode: bool = False) -> list[BaseScraper]:
     """16개 전체 시도 교육청 공식 누리집 보도자료실 직수집기 인스턴스 목록 반환"""

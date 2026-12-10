@@ -20,7 +20,6 @@ export default function PCHeader({
   isGenerating,
   theme,
   toggleTheme,
-  totalChannels = 28,
   onOpenApiKeyModal,
   hasApiKey = false,
   currentModel = "gemini-3.5-flash-lite",

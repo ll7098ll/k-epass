@@ -2,9 +2,24 @@ import datetime
 import random
 
 class BaseScraper:
-    def __init__(self, source_name: str, base_url: str):
+    """
+    모든 수집기의 공통 기반 클래스.
+
+    데이터 진위 원칙:
+    - 실제 수집에 실패하면 반드시 빈 리스트([])를 반환한다.
+    - Mock 데이터는 mock_mode=True(명시적 시연/테스트)일 때만 반환한다.
+      실패를 Mock 데이터로 메우면 허구 보도자료가 운영 DB에 저장되기 때문이다.
+    """
+    def __init__(self, source_name: str, base_url: str, mock_key: str = None):
         self.source_name = source_name
         self.base_url = base_url
+        # Mock 라이브러리 조회 키 (표시명과 다를 수 있음. 예: "미국 교육부 (ED)" -> "US ED")
+        self.mock_key = mock_key or source_name
+
+    def fail(self, reason: str) -> list[dict]:
+        """수집 실패를 기록하고 빈 결과를 반환한다. (Mock 대체 금지)"""
+        print(f"[{type(self).__name__}] {self.source_name} 수집 실패: {reason} -> 0건 반환")
+        return []
 
     def fetch_latest(self) -> list[dict]:
         """
@@ -93,4 +108,6 @@ class BaseScraper:
             ]
         }
         
-        return mock_library.get(self.source_name, [])
+        items = mock_library.get(self.mock_key, [])
+        # 시연용 데이터임을 명시 (파이프라인에서 is_sample 플래그로 저장)
+        return [{**item, "is_sample": True} for item in items]

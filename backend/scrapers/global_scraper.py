@@ -40,7 +40,7 @@ class GlobalGovScraper(BaseScraper):
         self.source_info = source_info
         self.mock_mode = mock_mode
         self.region = source_info["region"]
-        super().__init__(source_name=source_info["name"], base_url="")
+        super().__init__(source_name=source_info["name"], base_url="", mock_key=source_info.get("key"))
 
     def fetch_latest(self) -> list[dict]:
         if self.mock_mode:
@@ -58,7 +58,7 @@ class GlobalGovScraper(BaseScraper):
         try:
             r = requests.get(url, headers=HEADERS, verify=False, timeout=10)
             if r.status_code != 200:
-                return self.get_mock_data()
+                return self.fail(f"Atom 응답 상태 {r.status_code}")
 
             root = ET.fromstring(r.content)
             ns = {'atom': 'http://www.w3.org/2005/Atom'}
@@ -91,10 +91,9 @@ class GlobalGovScraper(BaseScraper):
                     "department": "UK DfE"
                 })
 
-            return posts or self.get_mock_data()
+            return posts or self.fail("Atom 피드에 항목 없음")
         except Exception as e:
-            print(f"[GlobalGovScraper] UK Atom error: {e}")
-            return self.get_mock_data()
+            return self.fail(f"Atom 오류: {e}")
 
     def _fetch_rss_query(self) -> list[dict]:
         """Google News RSS 기반 글로벌 교육기관 실시간 보도자료 수집"""
@@ -104,7 +103,7 @@ class GlobalGovScraper(BaseScraper):
         try:
             r = requests.get(url, headers=HEADERS, verify=False, timeout=8)
             if r.status_code != 200:
-                return self.get_mock_data()
+                return self.fail(f"RSS 응답 상태 {r.status_code}")
 
             root = ET.fromstring(r.content)
             items = root.findall('.//item')
@@ -143,10 +142,9 @@ class GlobalGovScraper(BaseScraper):
                     "department": f"{self.source_info['country']} 교육당국"
                 })
 
-            return posts or self.get_mock_data()
+            return posts or self.fail("RSS 피드에 항목 없음")
         except Exception as e:
-            print(f"[GlobalGovScraper] Query error for {self.source_name}: {e}")
-            return self.get_mock_data()
+            return self.fail(f"RSS 오류: {e}")
 
 def get_all_global_scrapers(mock_mode: bool = False) -> list[GlobalGovScraper]:
     """11개 주요 글로벌 국가 및 국제기구 수집기 인스턴스 반환"""
