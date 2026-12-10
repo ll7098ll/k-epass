@@ -22,7 +22,7 @@ export default function PCHeader({
   toggleTheme,
   onOpenApiKeyModal,
   hasApiKey = false,
-  currentModel = "gemini-3.5-flash-lite",
+  currentModel = "gemini-3.8-flash",
   activeView = "feed"
 }) {
   return (

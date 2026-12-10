@@ -37,7 +37,12 @@ export default function App() {
     return localStorage.getItem('eduradar_gemini_api_key') || '';
   });
   const [geminiModel, setGeminiModel] = useState(() => {
-    return localStorage.getItem('eduradar_gemini_model') || 'gemini-3.5-flash-lite';
+    const saved = localStorage.getItem('eduradar_gemini_model');
+    const retired = ['gemini-1.5-flash', 'gemini-2.0-flash-lite', 'gemini-2.5-flash', 'gemini-2.5-pro'];
+    if (!saved || retired.includes(saved)) {
+      return 'gemini-3.8-flash';
+    }
+    return saved;
   });
 
   // 공통 AI 요청 헤더 헬퍼

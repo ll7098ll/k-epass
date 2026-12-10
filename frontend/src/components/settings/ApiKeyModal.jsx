@@ -16,10 +16,12 @@ import {
 import { API_BASE } from '../../api/client';
 
 const AVAILABLE_MODELS = [
-  { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash Lite (기본 권장 · 초고속/경량)" },
-  { id: "gemini-2.5-flash-lite", label: "Gemini 2.5 Flash Lite (차세대 프리뷰 모델)" },
-  { id: "gemini-2.0-flash-lite", label: "Gemini 2.0 Flash Lite (안정적 고속 모델)" },
-  { id: "gemini-1.5-flash", label: "Gemini 1.5 Flash (표준 모델)" },
+  { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash (기본 권장 · 최신 표준 Flash)" },
+  { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite (초고속/경량 배치)" },
+  { id: "gemini-3.6-flash", label: "Gemini 3.6 Flash (토큰 효율 · 균형형)" },
+  { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen (차세대 고속)" },
+  { id: "gemini-4-neon", label: "Gemini 4 Neon (심층 추론 · 보고서 특화)" },
+  { id: "gemini-2.5-flash-lite", label: "Gemini 2.5 Flash-Lite (레거시 호환)" },
   { id: "custom", label: "직접 모델명 입력..." }
 ];
 
@@ -33,7 +35,7 @@ export default function ApiKeyModal({
   onSaveSuccess
 }) {
   const [inputKey, setInputKey] = useState('');
-  const [selectedModel, setSelectedModel] = useState('gemini-3.5-flash-lite');
+  const [selectedModel, setSelectedModel] = useState('gemini-3.8-flash');
   const [customModelName, setCustomModelName] = useState('');
   const [showKey, setShowKey] = useState(false);
   
@@ -51,7 +53,7 @@ export default function ApiKeyModal({
         setSelectedModel('custom');
         setCustomModelName(model);
       } else {
-        setSelectedModel('gemini-3.5-flash-lite');
+        setSelectedModel('gemini-3.8-flash');
       }
       setTestResult(null);
     }
@@ -59,7 +61,7 @@ export default function ApiKeyModal({
 
   if (!isOpen) return null;
 
-  const currentResolvedModel = selectedModel === 'custom' ? customModelName.trim() || 'gemini-3.5-flash-lite' : selectedModel;
+  const currentResolvedModel = selectedModel === 'custom' ? customModelName.trim() || 'gemini-3.8-flash' : selectedModel;
 
   const handleTestKey = async () => {
     if (!inputKey.trim()) {

@@ -80,7 +80,7 @@ curl -X POST "http://localhost:8000/api/collect?mock=true"
 ## 4. 코드베이스 핵심 규약
 
 ### 4.1 백엔드 (`backend/`)
-- **LLM 생성 일원화 및 스레드 안전성**: 모든 에이전트는 `agents/agent_factory.py`의 `generate_content_with_fallback()`을 호출해 요청별 독립 `google.genai.Client`로 5단계 Fallback 체인(`gemini-3.5-flash-lite` → `2.5-flash-lite` → `2.0-flash-lite` → `2.5-flash` → `1.5-flash`)을 실행합니다.
+- **LLM 생성 일원화 및 스레드 안전성**: 모든 에이전트는 `agents/agent_factory.py`의 `generate_content_with_fallback()`을 호출해 요청별 독립 `google.genai.Client`로 5단계 Fallback 체인(`gemini-3.8-flash` → `3.6-flash` → `3.5-flash-lite` → `4-hydrogen` → `2.5-flash-lite`)을 실행합니다.
 - **데이터 진위 원칙**: 스크레이퍼는 수집 실패 시 절대 mock 데이터를 반환하지 않고 `[]`를 반환합니다. mock 데이터는 `mock_mode=True`일 때만 `is_sample=True`와 함께 반환됩니다.
 - **병렬 수집 + 트랜잭션 격리**: `main.py`의 `run_collection_pipeline()`은 `ThreadPoolExecutor`로 28개 소스를 병렬 수집한 뒤, 독립 DB 세션에서 문서 단위로 `db.commit()` / `db.rollback()`을 수행합니다.
 - **중복 방지 키**: `PolicyDocument.url`은 `UNIQUE` 제약이 걸려 있으며 적재 전 선조회로 중복 수집을 차단합니다.

@@ -25,37 +25,53 @@ import { API_BASE } from '../../api/client';
 
 const AVAILABLE_MODELS = [
   { 
-    id: "gemini-3.5-flash-lite", 
-    name: "Gemini 3.5 Flash Lite", 
+    id: "gemini-3.8-flash", 
+    name: "Gemini 3.8 Flash", 
     badge: "기본 권장", 
-    tier: "초고속 경량",
-    speed: "약 0.5s", 
-    desc: "공문서 4대 핵심 요약 및 실시간 카테고리 분류에 최적화된 표준 분석 엔진",
+    tier: "최신 표준",
+    speed: "약 0.6s", 
+    desc: "최신 고성능 Flash 모델(1M 컨텍스트). 공문서 4대 핵심 요약, 번역, 정밀 분류에 최적화된 기본 엔진",
     recommended: true
   },
   { 
+    id: "gemini-3.5-flash-lite", 
+    name: "Gemini 3.5 Flash-Lite", 
+    badge: "초고속 경량", 
+    tier: "대량 배치",
+    speed: "약 0.4s", 
+    desc: "전국 16개 시도교육청 및 해외 대량 보도자료의 초고속·저비용 일괄 처리에 최적화"
+  },
+  { 
+    id: "gemini-3.6-flash", 
+    name: "Gemini 3.6 Flash", 
+    badge: "토큰 효율", 
+    tier: "균형형",
+    speed: "약 0.5s", 
+    desc: "간결한 출력과 높은 토큰 효율로 안정적인 정책 요약 및 다차원 분류를 제공하는 모델"
+  },
+  { 
+    id: "gemini-4-hydrogen", 
+    name: "Gemini 4 Hydrogen", 
+    badge: "Gemini 4 고속", 
+    tier: "차세대 고속",
+    speed: "약 0.7s", 
+    desc: "실시간 지식·문서 분석에 특화된 빠르고 비용 효율적인 Gemini 4 세대 모델"
+  },
+  { 
+    id: "gemini-4-neon", 
+    name: "Gemini 4 Neon", 
+    badge: "심층 추론", 
+    tier: "프론티어",
+    speed: "약 1.5s", 
+    desc: "복합 교육정책 비교 분석 및 공문서형 4대 챕터 종합 동향 보고서 작성에 특화"
+  },
+  { 
     id: "gemini-2.5-flash-lite", 
-    name: "Gemini 2.5 Flash Lite", 
-    badge: "차세대 프리뷰", 
-    tier: "고효율 병렬",
+    name: "Gemini 2.5 Flash-Lite", 
+    badge: "레거시 호환", 
+    tier: "경량 폴백",
     speed: "약 0.6s", 
-    desc: "전국 16개 시도교육청 대규모 보도자료의 초고속 일괄 배치 처리에 유리한 차세대 모델"
-  },
-  { 
-    id: "gemini-2.0-flash-lite", 
-    name: "Gemini 2.0 Flash Lite", 
-    badge: "안정성 검증", 
-    tier: "고안정성",
-    speed: "약 0.8s", 
-    desc: "장기간 운영으로 검증된 일관된 행정 용어 판별 및 다차원 분류를 보장하는 모델"
-  },
-  { 
-    id: "gemini-1.5-flash", 
-    name: "Gemini 1.5 Flash", 
-    badge: "대용량 표준", 
-    tier: "심층 추론",
-    speed: "약 1.2s", 
-    desc: "해외 선진국 장문 공문서 번역 및 주간 정책 동향 종합 분석 보고서 발간에 특화"
+    desc: "기존 2.5 세대 경량 모델 호환용 (고처리량 단순 분류)"
   },
   { 
     id: "custom", 
@@ -87,7 +103,7 @@ export default function EngineSettingsPage({
   // 1. 상태 관리
   const [activeTab, setActiveTab] = useState('auth'); // 'auth' | 'models' | 'params' | 'channels'
   const [inputKey, setInputKey] = useState('');
-  const [selectedModel, setSelectedModel] = useState('gemini-3.5-flash-lite');
+  const [selectedModel, setSelectedModel] = useState('gemini-3.8-flash');
   const [customModelName, setCustomModelName] = useState('');
   const [showKey, setShowKey] = useState(false);
   
@@ -110,11 +126,11 @@ export default function EngineSettingsPage({
       setSelectedModel('custom');
       setCustomModelName(model);
     } else {
-      setSelectedModel('gemini-3.5-flash-lite');
+      setSelectedModel('gemini-3.8-flash');
     }
   }, [apiKey, model]);
 
-  const currentResolvedModel = selectedModel === 'custom' ? customModelName.trim() || 'gemini-3.5-flash-lite' : selectedModel;
+  const currentResolvedModel = selectedModel === 'custom' ? customModelName.trim() || 'gemini-3.8-flash' : selectedModel;
 
   // 2. 연결 테스트 실행
   const handleTestKey = async () => {
@@ -180,7 +196,7 @@ export default function EngineSettingsPage({
   // 5. 기본값으로 복원
   const handleResetDefaults = () => {
     if (window.confirm('모든 분석 엔진 설정을 시스템 기본값으로 복원하시겠습니까?')) {
-      setSelectedModel('gemini-3.5-flash-lite');
+      setSelectedModel('gemini-3.8-flash');
       setCustomModelName('');
       setSensitivity('normal');
       setAutoTranslate(true);
@@ -644,11 +660,11 @@ export default function EngineSettingsPage({
             {selectedModel === 'custom' && (
               <div style={{ marginTop: '16px', padding: '14px', backgroundColor: 'var(--save-bg-subtle)', borderRadius: '8px', border: '1px solid var(--save-border)' }}>
                 <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, color: 'var(--save-text-primary)', marginBottom: '6px' }}>
-                  사용할 커스텀 Gemini 모델 식별자 (예: gemini-2.5-flash-preview, gemini-1.5-pro)
+                  사용할 커스텀 Gemini 모델 식별자 (예: gemini-4-carbon, gemini-4-argon, gemini-3.1-pro-preview)
                 </label>
                 <input
                   type="text"
-                  placeholder="gemini-2.5-flash-preview"
+                  placeholder="gemini-4-carbon"
                   value={customModelName}
                   onChange={(e) => setCustomModelName(e.target.value)}
                   style={{

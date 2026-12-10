@@ -13,7 +13,7 @@ AI 분석·번역·보고서 생성을 트리거하는 엔드포인트는 선택
 | 헤더명 | 필수 여부 | 기본값 | 설명 |
 | :--- | :--- | :--- | :--- |
 | `X-Gemini-Api-Key` | 선택 | `None` (환경변수 폴백) | 사용자 Google Gemini API 키 |
-| `X-Gemini-Model` | 선택 | `gemini-3.5-flash-lite` | 우선 사용할 Gemini 모델 식별자 (실패 시 다계층 Fallback) |
+| `X-Gemini-Model` | 선택 | `gemini-3.8-flash` | 우선 사용할 Gemini 모델 식별자 (실패 시 다계층 Fallback) |
 
 ---
 
@@ -44,7 +44,7 @@ AI 분석·번역·보고서 생성을 트리거하는 엔드포인트는 선택
 ```json
 {
   "api_key": "AIzaSy...",
-  "model_name": "gemini-3.5-flash-lite"
+  "model_name": "gemini-3.8-flash"
 }
 ```
 
@@ -54,8 +54,8 @@ AI 분석·번역·보고서 생성을 트리거하는 엔드포인트는 선택
 {
   "valid": true,
   "message": "엔진 연결 정상 (응답 지연: 482ms)",
-  "model": "gemini-3.5-flash-lite",
-  "active_model": "gemini-3.5-flash-lite",
+  "model": "gemini-3.8-flash",
+  "active_model": "gemini-3.8-flash",
   "latency_ms": 482
 }
 ```
@@ -85,7 +85,7 @@ AI 분석·번역·보고서 생성을 트리거하는 엔드포인트는 선택
 ```bash
 curl -X POST "http://localhost:8000/api/collect?mock=false" \
   -H "X-Gemini-Api-Key: YOUR_API_KEY" \
-  -H "X-Gemini-Model: gemini-3.5-flash-lite"
+  -H "X-Gemini-Model: gemini-3.8-flash"
 ```
 
 #### 응답 예시 (`200 OK`)
