@@ -28,7 +28,7 @@ pip install -r backend/requirements.txt
 
 # 3. 백엔드 실행 (포트 8000)
 cd backend
-python -m uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+python -m uvicorn main:app --host 127.0.0.1 --port 8000 --reload
 
 # 4. 새 터미널에서 프론트엔드 개발 서버 실행 (Vite HMR)
 cd frontend

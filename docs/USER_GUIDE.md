@@ -24,7 +24,7 @@ cd frontend && npm install && npm run build && cd ..
 
 # 3) 단일 포트 서버 실행
 cd backend
-python -m uvicorn main:app --host 0.0.0.0 --port 8000
+python -m uvicorn main:app --host 127.0.0.1 --port 8000
 ```
 브라우저에서 `http://localhost:8000`에 접속합니다.
 

@@ -22,8 +22,9 @@ AI 분석·번역·보고서 생성을 트리거하는 엔드포인트는 선택
 | 메서드 | 경로 | 설명 |
 | :--- | :--- | :--- |
 | `POST` | `/api/settings/validate-key` | Gemini API 키 유효성 및 모델 응답 지연시간(ms) 검증 |
-| `POST` | `/api/collect` | 28개 채널 실시간 보도자료 수집·분석 백그라운드 트리거 |
-| `GET` | `/api/documents` | 정책 문서 다차원 필터링·검색·정렬 목록 조회 |
+| `POST` | `/api/collect` | 28개 채널 병렬 보도자료 수집·분석 백그라운드 트리거 (중복 실행 방지) |
+| `GET` | `/api/collect/status` | 백그라운드 수집 작업 진행 상태, 신규 수집 건수, 미수집 기관 목록 조회 |
+| `GET` | `/api/documents` | 정책 문서 다차원 필터링·검색·정렬 목록 조회 (`limit`: 1~200) |
 | `POST` | `/api/documents/{doc_id}/re-analyze` | 특정 정책 문서 AI 심층 재분석 (4대 펄스·영향도·타깃 갱신) |
 | `GET` | `/api/stats` | 대시보드 통계(총 건수, 국내/해외, 분야별, 지역별 집계) 조회 |
 | `POST` | `/api/reports/generate` | 테마별 공문서형 4대 챕터 정책 동향 보고서 생성 및 저장 |
@@ -91,7 +92,26 @@ curl -X POST "http://localhost:8000/api/collect?mock=false" \
 
 ```json
 {
+  "started": true,
+  "running": true,
   "message": "Real-time educational policy collection started in the background."
+}
+```
+
+이미 수집이 진행 중인 상태에서 다시 호출되면 중복 실행을 차단하고 `"started": false, "running": true`를 반환합니다.
+
+### `GET /api/collect/status`
+
+진행 중이거나 직전 완료된 수집 작업의 상태를 반환합니다. 프론트엔드는 수집 시작 후 이 엔드포인트를 폴링하여 완료 시점과 신규 건수를 표시합니다.
+
+```json
+{
+  "running": false,
+  "started_at": "2026-12-10T04:00:00+00:00",
+  "finished_at": "2026-12-10T04:00:18+00:00",
+  "added_count": 5,
+  "failed_sources": [],
+  "last_error": null
 }
 ```
 
@@ -113,7 +133,7 @@ curl -X POST "http://localhost:8000/api/collect?mock=false" \
 | `search` | `string` | `None` | 원제목·번역제목·본문·키워드·발행처 교차 부분 검색 (`ILIKE`) |
 | `days_ago` | `integer` | `None` | 최근 N일 이내 발행 문서만 조회 (예: `7`, `30`, `90`, `365`) |
 | `sort_by` | `string` | `"latest"` | 정렬 기준: `latest`(최신순), `importance`(중요도 `HIGH`→`MEDIUM`→`LOW` 후 최신순), `oldest`(오래된순) |
-| `limit` | `integer` | `50` | 반환할 최대 문서 건수 |
+| `limit` | `integer` | `50` | 반환할 최대 문서 건수 (`1` ~ `200`) |
 
 #### cURL 예시
 
@@ -145,10 +165,15 @@ curl "http://localhost:8000/api/documents?category=AI/디지털%20교육&days_ag
     "attachment_name": "보도자료.hwpx",
     "impact_level": "HIGH",
     "target_audience": "초·중등 교원, 시도교육청, 학생",
+    "analysis_source": "llm",
+    "is_sample": false,
     "created_at": "2026-10-15T09:12:00"
   }
 ]
 ```
+
+- `analysis_source`: `"llm"`(Gemini 심층 분석) 또는 `"rule"`(AI 미분석 · 키워드 규칙 분류 및 원문 발췌)
+- `is_sample`: `mock=true`로 수집된 시연용 샘플 문서 여부 (`false`가 기본값)
 
 ---
 
@@ -180,9 +205,11 @@ curl "http://localhost:8000/api/documents?category=AI/디지털%20교육&days_ag
 
 ```json
 {
-  "total_count": 234,
-  "korean_count": 190,
-  "global_count": 44,
+  "total_count": 227,
+  "korean_count": 185,
+  "global_count": 42,
+  "ai_analyzed_count": 98,
+  "rule_analyzed_count": 129,
   "categories": {
     "초중등교육": 82,
     "AI/디지털 교육": 45,
@@ -206,7 +233,7 @@ curl "http://localhost:8000/api/documents?category=AI/디지털%20교육&days_ag
 
 ### `POST /api/reports/generate`
 
-지정한 테마와 연관된 최근 문서(최대 20건, 5건 미만 시 전체 최신 문서 20건으로 자동 보충)를 바탕으로 공문서 개조식 표준 4대 챕터 보고서를 생성하고 `policy_reports` 테이블에 저장합니다. DB에 문서가 전혀 없으면 초기 수집 파이프라인을 먼저 실행합니다.
+지정한 테마와 연관된 최근 문서(최대 20건, 5건 미만 시 전체 최신 문서 20건으로 자동 보충)를 바탕으로 공문서 개조식 표준 4대 챕터 보고서를 생성하고 `policy_reports` 테이블에 저장합니다. AI 미연결 시 허구 분석 대신 실제 수집 문서를 집계한 기초 보고서(`report_source: "rule"`)를 생성합니다. DB에 문서가 전혀 없으면 `409 Conflict`를 반환합니다.
 
 #### 쿼리 파라미터
 
@@ -226,6 +253,7 @@ curl "http://localhost:8000/api/documents?category=AI/디지털%20교육&days_ag
   "report_date": "2026-12-10",
   "title": "[전체 종합 정책 인텔리전스 리포트] 2026-12-10",
   "content": "# [교육정책 동향 및 이슈 종합 분석 보고서] (2026년 12월 10일)\n\n## Ⅰ. 정책 환경 및 거시 아젠다 분석\n...",
+  "report_source": "llm",
   "created_at": "2026-12-10T12:30:00"
 }
 ```

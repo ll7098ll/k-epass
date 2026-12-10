@@ -6,6 +6,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.1.0] - 2026-12-10
+
+### Added
+- **데이터 진위 및 분석 출처 표기 체계**
+  - `policy_documents`에 `analysis_source`(`llm` / `rule`) 및 `is_sample` 컬럼, `policy_reports`에 `report_source` 컬럼 추가 및 자동 마이그레이션
+  - 카드·상세 모달·보고서 뷰어에 `AI 분석` / `규칙 분류` / `시연 샘플` / `미번역(원문)` / `기초 집계 (AI 미연결)` 배지 표시
+- **수집 상태 추적 API 및 병렬 수집**
+  - `GET /api/collect/status` 엔드포인트 및 중복 실행 방지 잠금 추가
+  - 28개 채널 네트워크 수집을 `ThreadPoolExecutor(max_workers=6)`로 병렬화하고 실패 기관(`failed_sources`) 기록
+- **자동 테스트 및 CI 강화**
+  - 백엔드 단위 테스트 12건 추가 (`backend/tests/test_data_integrity.py`, `backend/tests/test_security_and_client.py`)
+  - GitHub Actions CI에 `unittest` 및 프론트엔드 `npm run lint` 단계 추가
+
+### Changed
+- **스크레이퍼 및 AI 폴백 정직화**: 수집 실패 시 가짜 mock 데이터 저장을 차단(`[]` 반환)하고, AI 미연결 시 허구 요약·번역·보고서 대신 원문 발췌·원문 유지·사실 기반 집계로 전환
+- **`google-genai` SDK 전환**: 지원 종료된 `google-generativeai`의 전역 `genai.configure()`를 제거하고 요청별 독립 `google.genai.Client` 및 생성 시점 모델 폴백 체인으로 교체
+- **로컬 전용 보안 강화**: `127.0.0.1` 기본 바인딩, 로컬 CORS 화이트리스트, SPA `realpath` 경로 검증, `limit` 상한(`1~200`), 백그라운드 작업 전용 독립 DB 세션 적용
+- **프론트엔드 UX 및 성능**: `src/api/client.js` 상대 경로 + Vite `/api` 프록시 통합, 검색 300ms 디바운스 + `AbortController`, 수집 상태 폴링, SQLite 필터·정렬 인덱스 5개 추가, Oxlint 경고 0건 달성
+- **샘플 DB 정리**: `education_policy.db`에서 가짜 mock 문서 7건 삭제, 허구 번역 35건 및 템플릿 요약 129건 정리
+
+---
+
 ## [1.0.0] - 2026-12-10
 
 ### Added

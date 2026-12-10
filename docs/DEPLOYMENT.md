@@ -110,7 +110,7 @@ server {
 ### 4.2 운영 보안 체크리스트
 1. **TLS(HTTPS) 강제**: 평문 HTTP 환경에서는 사용자 BYOK API 키 입력 기능을 외부에 공개하지 마세요.
 2. **프론트엔드 `API_BASE` 점검**: 리버스 프록시 뒤에서 동일 도메인으로 서비스할 경우, `frontend/src/App.jsx` 등의 `API_BASE`를 배포 도메인 또는 상대 경로(`""`)에 맞게 조정한 뒤 재빌드하세요.
-3. **CORS 오리진 제한**: `backend/main.py`의 `allow_origins=["*"]`를 허용 도메인 목록으로 제한하세요.
+3. **CORS 오리진 조정**: `backend/main.py`의 `LOCAL_CORS_ORIGINS`에 실제 배포 도메인을 추가하세요.
 4. **접근 제어 / Rate Limit**: `POST /api/collect`, `POST /api/reports/generate` 등 쓰기·AI 호출 경로에 인증 또는 요청 빈도 제한을 구성하세요.
 5. **로그 마스킹**: 리버스 프록시 액세스 로그에 `X-Gemini-Api-Key` 헤더 값이 기록되지 않도록 유지하세요.
 

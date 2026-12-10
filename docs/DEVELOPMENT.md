@@ -28,7 +28,7 @@ python -m venv .venv
 pip install -r backend/requirements.txt
 
 cd backend
-python -m uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+python -m uvicorn main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
 - 서버 기동 시 `database.py`의 `init_db()`가 루트 `education_policy.db`를 초기화하고 누락 컬럼을 자동 마이그레이션(`ALTER TABLE`)합니다.
@@ -44,7 +44,7 @@ npm install
 npm run dev
 ```
 
-- 프론트엔드 소스(`App.jsx`, `EngineSettingsPage.jsx` 등)는 기본적으로 `http://localhost:8000` 백엔드와 통신합니다.
+- 프론트엔드 API 클라이언트는 `src/api/client.js`의 상대 경로(`''`)를 기본으로 사용하며, 개발 모드에서는 `vite.config.js`의 `/api` 프록시가 `http://127.0.0.1:8000`으로 자동 전달합니다.
 - 단일 포트 프로덕션 동작을 확인하려면 `npm run build` 실행 후 `http://localhost:8000`에 접속합니다.
 
 ---
@@ -54,8 +54,9 @@ npm run dev
 코드 수정 후 커밋·PR 전에 아래 명령어를 모두 통과하는지 확인하세요.
 
 ```bash
-# 1. 백엔드 Python 문법 검사
+# 1. 백엔드 Python 문법 검사 및 단위 테스트
 python -m compileall -q backend
+python -m unittest discover -s backend/tests -v
 
 # 2. 프론트엔드 정적 분석 (Oxlint) 및 프로덕션 빌드
 cd frontend
@@ -72,15 +73,16 @@ curl -X POST "http://localhost:8000/api/collect?mock=true"
 ```
 
 ### 3.2 API 키 없이 규칙 기반 폴백 동작 확인하기
-- `X-Gemini-Api-Key` 헤더와 `.env`의 `GEMINI_API_KEY`를 모두 비운 상태에서 `/api/documents/{doc_id}/re-analyze` 또는 `/api/reports/generate`를 호출하면 `ClassifierAgent._rule_based_analyze()`와 `ReportAgent._mock_report()`가 즉시 응답하는지 확인할 수 있습니다.
+- `X-Gemini-Api-Key` 헤더와 `.env`의 `GEMINI_API_KEY`를 모두 비운 상태에서 `/api/documents/{doc_id}/re-analyze` 또는 `/api/reports/generate`를 호출하면 `ClassifierAgent._rule_based_analyze()`(원문 발췌 + `analysis_source: "rule"`)와 `ReportAgent._factual_digest_report()`(사실 기반 집계 + `report_source: "rule"`)가 즉시 응답하는지 확인할 수 있습니다.
 
 ---
 
 ## 4. 코드베이스 핵심 규약
 
 ### 4.1 백엔드 (`backend/`)
-- **LLM 모델 생성 일원화**: 모든 에이전트는 직접 `genai.GenerativeModel`을 생성하지 않고 `agents/agent_factory.py`의 `get_generative_model(api_key, model_name)`을 호출해 4단계 Fallback 체인(`gemini-3.5-flash-lite` → `2.5-flash-lite` → `2.0-flash-lite` → `1.5-flash`)을 공유합니다.
-- **트랜잭션 격리**: `main.py`의 `run_collection_pipeline()`은 문서 단위로 `db.commit()` / `db.rollback()`을 수행해 단건 파싱·DB 오류가 전체 수집 배치를 중단시키지 않도록 설계되어 있습니다.
+- **LLM 생성 일원화 및 스레드 안전성**: 모든 에이전트는 `agents/agent_factory.py`의 `generate_content_with_fallback()`을 호출해 요청별 독립 `google.genai.Client`로 5단계 Fallback 체인(`gemini-3.5-flash-lite` → `2.5-flash-lite` → `2.0-flash-lite` → `2.5-flash` → `1.5-flash`)을 실행합니다.
+- **데이터 진위 원칙**: 스크레이퍼는 수집 실패 시 절대 mock 데이터를 반환하지 않고 `[]`를 반환합니다. mock 데이터는 `mock_mode=True`일 때만 `is_sample=True`와 함께 반환됩니다.
+- **병렬 수집 + 트랜잭션 격리**: `main.py`의 `run_collection_pipeline()`은 `ThreadPoolExecutor`로 28개 소스를 병렬 수집한 뒤, 독립 DB 세션에서 문서 단위로 `db.commit()` / `db.rollback()`을 수행합니다.
 - **중복 방지 키**: `PolicyDocument.url`은 `UNIQUE` 제약이 걸려 있으며 적재 전 선조회로 중복 수집을 차단합니다.
 
 ### 4.2 프론트엔드 (`frontend/src/`)

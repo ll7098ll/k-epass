@@ -94,16 +94,16 @@
 
 | 에이전트 모듈 | 역할 | 연동 API |
 | :--- | :--- | :--- |
-| `agent_factory.py` | 모델 팩토리, 4단계 Fallback 체인, 실시간 API 키·지연시간(ms) 핑 테스트 | `POST /api/settings/validate-key` |
-| `translate_agent.py` | 해외 보도자료 정책 실무 영한 번역 및 핵심 키워드 5개 추출 | `POST /api/collect` |
-| `classifier_agent.py` | 6대 분야·6대 학교급·영향도·수혜 타깃·4대 정책 펄스 요약 및 개별 재분석 | `POST /api/collect`, `POST /api/documents/{id}/re-analyze` |
-| `report_agent.py` | 테마별 최근 문서(최대 20~25건) 기반 공문서 개조식 4대 챕터(Ⅰ~Ⅳ) 보고서 작성 | `POST /api/reports/generate` |
+| `agent_factory.py` | 요청별 독립 `google-genai` Client, 5단계 생성 시점 Fallback 체인, 실시간 API 키·지연시간(ms) 핑 테스트 | `POST /api/settings/validate-key` |
+| `translate_agent.py` | 해외 보도자료 정책 실무 영한 번역 및 핵심 키워드 추출 (미연결 시 원문 유지) | `POST /api/collect` |
+| `classifier_agent.py` | 6대 분야·6대 학교급·영향도·수혜 타깃·4대 정책 펄스 요약, `analysis_source`(`llm`/`rule`) 구분 | `POST /api/collect`, `POST /api/documents/{id}/re-analyze` |
+| `report_agent.py` | 테마별 최근 문서(최대 20~25건) 기반 공문서 개조식 4대 챕터(Ⅰ~Ⅳ) 보고서 (미연결 시 사실 기반 기초 집계) | `POST /api/reports/generate` |
 
 ---
 
 ## 🚀 빠른 시작 (Quick Start)
 
-이 저장소에는 클론 직후 대시보드와 보고서를 바로 탐색할 수 있도록 **초기 샘플 SQLite 데이터베이스(`education_policy.db`, 정책 문서 234건 · 동향 보고서 12건)**가 포함되어 있습니다.
+이 저장소에는 클론 직후 대시보드와 보고서를 바로 탐색할 수 있도록 **초기 샘플 SQLite 데이터베이스(`education_policy.db`, 정책 문서 227건 · 동향 보고서 12건)**가 포함되어 있습니다.
 
 ### 방법 1. Windows 원클릭 실행 (권장)
 
@@ -127,7 +127,7 @@ pip install -r backend/requirements.txt
 # playwright install chromium
 
 cd backend
-python -m uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+python -m uvicorn main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
 ```bash
@@ -140,9 +140,10 @@ npm run dev
 - **단일 포트 프로덕션 실행**: `cd frontend && npm run build` 후 `http://localhost:8000` 접속
 - **Swagger / OpenAPI 문서**: `http://localhost:8000/docs`
 
-> **🔐 BYOK API 키 보안 및 무키 동작 안내**
-> - Gemini API 키를 입력하지 않아도 **규칙 기반 폴백 엔진**으로 모든 화면·수집·기본 요약·보고서를 즉시 사용할 수 있습니다.
-> - 고품질 AI 분석이 필요하면 상단 **`분석 엔진 설정`**에서 [Google AI Studio](https://aistudio.google.com/apikey) 키를 입력해 **연결 테스트** 후 저장하세요. 키는 브라우저 `localStorage`에만 보관되며 DB나 로그에 저장되지 않습니다. (선택적으로 `.env.example`을 `.env`로 복사해 서버 환경변수 폴백도 설정할 수 있습니다.) · [**보안 정책 ↗**](./SECURITY.md)
+> **🔐 로컬 전용 보안 · BYOK API 키 · 출처 표기 안내**
+> - 기본 실행은 로컬 전용(`127.0.0.1:8000`)으로 제한되어 같은 네트워크의 외부 접근을 차단합니다.
+> - Gemini API 키를 입력하지 않아도 **규칙 기반 분류 + 원문 발췌 + 사실 기반 기초 집계**로 동작하며, 카드·모달·보고서에 **`AI 분석` / `규칙 분류` / `기초 집계`** 배지가 명확히 구분 표시됩니다.
+> - 고품질 AI 심층 분석이 필요하면 상단 **`분석 엔진 설정`**에서 [Google AI Studio](https://aistudio.google.com/apikey) 키를 입력해 **연결 테스트** 후 저장하세요. 키는 브라우저 `localStorage`에만 보관되며 DB나 로그에 저장되지 않습니다. · [**보안 정책 ↗**](./SECURITY.md)
 
 ---
 
