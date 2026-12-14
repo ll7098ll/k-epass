@@ -1,58 +1,42 @@
 import React from 'react';
-import { 
-  Layers, 
-  Megaphone, 
-  FileText, 
-  Building2, 
-  Bookmark 
-} from 'lucide-react';
+import { List, Compass, FileText } from 'lucide-react';
+import { cn } from '../../lib/cn';
 
-export default function BottomMobileNav({ activeView, setActiveView, scrapCount = 0 }) {
-  const items = [
-    { id: 'feed', label: '전체 정책', icon: Layers },
-    { id: 'briefing', label: '주요 브리핑', icon: Megaphone },
-    { id: 'reports', label: '동향 보고서', icon: FileText },
-    { id: 'radar', label: '기관별 현황', icon: Building2 },
-    { id: 'scraps', label: '보관함', icon: Bookmark, badge: scrapCount },
-  ];
+const ITEMS = [
+  { id: 'feed', label: '정책 목록', icon: List },
+  { id: 'trends', label: '동향', icon: Compass },
+  { id: 'reports', label: '보고서', icon: FileText },
+];
 
+export default function BottomMobileNav({ activeView, setActiveView }) {
   return (
-    <nav className="bottom-mobile-nav" aria-label="모바일 하단 탭 내비게이션">
-      {items.map((item) => {
+    <nav
+      aria-label="하단 메뉴"
+      className={cn(
+        'bottom-mobile-nav fixed inset-x-0 bottom-0 z-[110] flex md:hidden items-center justify-around',
+        'h-[calc(60px+env(safe-area-inset-bottom))] pb-[env(safe-area-inset-bottom)] px-2',
+        'bg-[var(--bg-glass)] backdrop-blur-xl border-t border-[var(--border-default)]'
+      )}
+    >
+      {ITEMS.map((item) => {
         const Icon = item.icon;
         const isActive = activeView === item.id;
         return (
           <button
             key={item.id}
-            className={`mobile-nav-item ${isActive ? 'active' : ''}`}
+            type="button"
             onClick={() => setActiveView(item.id)}
             aria-label={item.label}
+            aria-current={isActive ? 'page' : undefined}
+            className={cn(
+              'relative flex flex-1 flex-col items-center justify-center gap-1 h-12 rounded-[12px] transition-all duration-180',
+              isActive
+                ? 'text-[var(--accent)] font-bold bg-[var(--accent-soft)]/80 mx-1.5'
+                : 'text-[var(--text-muted)] font-medium mx-1.5'
+            )}
           >
-            <div style={{ position: 'relative' }}>
-              <Icon size={19} />
-              {item.badge > 0 && (
-                <span 
-                  style={{ 
-                    position: 'absolute', 
-                    top: '-4px', 
-                    right: '-8px', 
-                    minWidth: '14px', 
-                    height: '14px', 
-                    backgroundColor: 'var(--save-primary-blue)', 
-                    color: '#fff', 
-                    borderRadius: '50%', 
-                    fontSize: '9px', 
-                    display: 'flex', 
-                    alignItems: 'center', 
-                    justifyContent: 'center',
-                    fontWeight: 700 
-                  }}
-                >
-                  {item.badge}
-                </span>
-              )}
-            </div>
-            <span>{item.label}</span>
+            <Icon size={18} strokeWidth={isActive ? 2.25 : 1.8} className="relative z-10" />
+            <span className="relative z-10 text-[11px] leading-none">{item.label}</span>
           </button>
         );
       })}

@@ -19,11 +19,13 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements.txt
       - name: Install backend dependencies
-        run: pip install -r backend/requirements.txt
+        run: pip install -r backend/requirements.txt pytest httpx
       - name: Verify Python syntax
         run: python -m compileall -q backend
       - name: Run backend unit tests
-        run: python -m unittest discover -s backend/tests -v
+        run: |
+          python -m unittest discover -s backend/tests -v
+          pytest backend/tests/test_autosave_and_extended.py -v
 
   frontend-build:
     name: Frontend Lint & Build
@@ -37,10 +39,8 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
       - name: Install dependencies
-        run: npm ci
+        run: npm install --no-audit --no-fund
       - name: Lint frontend
         run: npm run lint
       - name: Build production bundle

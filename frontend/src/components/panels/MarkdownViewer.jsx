@@ -51,6 +51,7 @@ export default function MarkdownViewer({ content }) {
   const rawLines = content.split('\n');
   const elements = [];
   let i = 0;
+  let h2Counter = 0;
 
   while (i < rawLines.length) {
     const line = rawLines[i];
@@ -128,7 +129,13 @@ export default function MarkdownViewer({ content }) {
       continue;
     }
     if (trimmed.startsWith('## ')) {
-      elements.push(<h2 key={`h2-${i}`}>{parseInline(trimmed.substring(3))}</h2>);
+      const secId = `report-sec-${h2Counter}`;
+      h2Counter += 1;
+      elements.push(
+        <h2 key={`h2-${i}`} id={secId}>
+          {parseInline(trimmed.substring(3))}
+        </h2>
+      );
       i++;
       continue;
     }

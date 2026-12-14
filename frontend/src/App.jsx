@@ -1,94 +1,95 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { ArrowUp, CheckCircle2, AlertCircle } from 'lucide-react';
+import React, { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react';
+import { Toaster, toast } from 'sonner';
+import { ArrowUp } from 'lucide-react';
 
-// 1. PC 전용 컴포넌트
-import PCHeader from './components/pc/PCHeader';
-import PCView from './components/pc/PCView';
-
-// 2. 모바일 전용 컴포넌트
-import MobileHeader from './components/mobile/MobileHeader';
-import MobileView from './components/mobile/MobileView';
+import TopHeader from './components/layout/TopHeader';
 import BottomMobileNav from './components/layout/BottomMobileNav';
-import MobileFilterSheet from './components/feed/MobileFilterSheet';
-
-// 3. 공통 모달
+import PolicyFeedView from './components/feed/PolicyFeedView';
 import PolicyDetailModal from './components/feed/PolicyDetailModal';
-import AIReportModal from './components/panels/AIReportModal';
-import EngineSettingsPage from './components/settings/EngineSettingsPage';
+import { TooltipProvider, AppTooltip } from './components/ui/Tooltip';
+import { AppAlertDialog } from './components/ui/Dialog';
+import { InsightsSkeleton, PolicyCardSkeleton } from './components/ui/Skeleton';
 import { API_BASE } from './api/client';
+import { cn } from './lib/cn';
+
+const CommandPalette = lazy(() => import('./components/layout/CommandPalette'));
+const InsightsView = lazy(() => import('./components/analytics/InsightsView'));
+const ReportsView = lazy(() => import('./components/panels/ReportsView'));
+const CollectModal = lazy(() => import('./components/panels/CollectModal'));
+
+function runWithViewTransition(callback) {
+  if (
+    typeof document !== 'undefined' &&
+    typeof document.startViewTransition === 'function' &&
+    !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  ) {
+    document.startViewTransition(callback);
+  } else {
+    callback();
+  }
+}
 
 export default function App() {
-  // 1. 테마 상태 (기본값: 라이트 모드)
-  const [theme, setTheme] = useState(() => {
-    return localStorage.getItem('eduradar_theme') || 'light';
-  });
+  // 1. 라이트/다크 테마 (기존 저장 키 호환 유지)
+  const [theme, setTheme] = useState(() => localStorage.getItem('eduradar_theme') || 'light');
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
     localStorage.setItem('eduradar_theme', theme);
   }, [theme]);
 
-  const toggleTheme = () => {
-    setTheme(prev => (prev === 'light' ? 'dark' : 'light'));
-  };
-
-  // 2. Gemini API 키 및 기본 모델 상태 (localStorage 연동)
-  const [geminiApiKey, setGeminiApiKey] = useState(() => {
-    return localStorage.getItem('eduradar_gemini_api_key') || '';
-  });
-  const [geminiModel, setGeminiModel] = useState(() => {
-    const saved = localStorage.getItem('eduradar_gemini_model');
-    const retired = ['gemini-1.5-flash', 'gemini-2.0-flash-lite', 'gemini-2.5-flash', 'gemini-2.5-pro'];
-    if (!saved || retired.includes(saved)) {
-      return 'gemini-3.8-flash';
-    }
-    return saved;
-  });
-
-  // 공통 AI 요청 헤더 헬퍼
-  const getAiHeaders = useCallback(() => {
-    const headers = {};
-    if (geminiApiKey && geminiApiKey.trim()) {
-      headers['X-Gemini-Api-Key'] = geminiApiKey.trim();
-    }
-    if (geminiModel && geminiModel.trim()) {
-      headers['X-Gemini-Model'] = geminiModel.trim();
-    }
-    return headers;
-  }, [geminiApiKey, geminiModel]);
-
-  // 3. PC / 모바일 디바이스 감지 (반응형 768px 기준)
-  const [isMobile, setIsMobile] = useState(() => {
-    if (typeof window !== 'undefined') {
-      return window.innerWidth < 768;
-    }
-    return false;
-  });
-
-  useEffect(() => {
-    const handleResize = () => {
-      setIsMobile(window.innerWidth < 768);
-    };
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
+  const toggleTheme = useCallback(() => {
+    runWithViewTransition(() => {
+      setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
+    });
   }, []);
 
-  // 4. 현재 활성 뷰 ('feed' | 'briefing' | 'reports' | 'radar' | 'scraps')
-  const [activeView, setActiveView] = useState('feed');
+  // 2. 모바일 뷰포트 감지
+  const [isMobile, setIsMobile] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth <= 768 : false
+  );
 
-  // 5. 모달 및 시트 상태
-  const [selectedPolicyForModal, setSelectedPolicyForModal] = useState(null);
-  const [isReportModalOpen, setIsReportModalOpen] = useState(false);
-  const [isMobileFilterOpen, setIsMobileFilterOpen] = useState(false);
-  const [copiedReport, setCopiedReport] = useState(false);
+  useEffect(() => {
+    const onResize = () => setIsMobile(window.innerWidth <= 768);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  // 3. 3탭 구조 ('feed' 기본 | 'trends' | 'reports')
+  const [activeView, setActiveView] = useState('feed');
+  const [onlyBookmarked, setOnlyBookmarked] = useState(false);
+
+  // 4. 모달 & 커맨드 팔레트 상태
+  const [selectedPolicy, setSelectedPolicy] = useState(null);
+  const [isCollectModalOpen, setIsCollectModalOpen] = useState(false);
+  const [isCommandOpen, setIsCommandOpen] = useState(false);
+  const [isClearBookmarksOpen, setIsClearBookmarksOpen] = useState(false);
+
+  // 글로벌 ⌘K / Ctrl+K 단축키
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setIsCommandOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  // 5. 수집 상태
+  const [collectConfig, setCollectConfig] = useState(null);
+  const [liveProgress, setLiveProgress] = useState({ scanned: 0, total: 42, added: 0 });
+  const [liveSavedCount, setLiveSavedCount] = useState(0);
 
   // 6. 데이터 상태
   const [documents, setDocuments] = useState([]);
+  const [trends, setTrends] = useState(null);
   const [reports, setReports] = useState([]);
   const [stats, setStats] = useState(null);
   const [selectedReport, setSelectedReport] = useState(null);
 
-  // 7. 북마크(스크랩) 로컬스토리지 연동
+  // 7. 저장한 자료 (기존 저장 키 호환 유지)
   const [bookmarks, setBookmarks] = useState(() => {
     try {
       const saved = localStorage.getItem('eduradar_bookmarks');
@@ -102,156 +103,204 @@ export default function App() {
     localStorage.setItem('eduradar_bookmarks', JSON.stringify(bookmarks));
   }, [bookmarks]);
 
-  const toggleBookmark = (doc) => {
-    setBookmarks((prev) => {
-      const exists = prev.some(b => b.id === doc.id);
-      if (exists) {
-        showStatus(`'${doc.title.substring(0, 20)}...' 보관이 해제되었습니다.`, 'info');
-        return prev.filter(b => b.id !== doc.id);
-      } else {
-        showStatus(`'${doc.title.substring(0, 20)}...' 이(가) 주요 정책 보관함에 저장되었습니다.`, 'success');
-        return [doc, ...prev];
-      }
-    });
-  };
-
-  const removeBookmark = (docId) => {
-    setBookmarks(prev => prev.filter(b => b.id !== docId));
-  };
-
-  const clearAllBookmarks = () => {
-    if (window.confirm('저장된 주요 정책을 모두 비우시겠습니까?')) {
-      setBookmarks([]);
-      showStatus('보관함 목록이 비워졌습니다.', 'info');
-    }
-  };
-
-  // 8. 검색 및 다차원 필터 상태
+  // 8. 검색 & 필터 상태
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('전체');
+  const [selectedDocType, setSelectedDocType] = useState('전체');
   const [selectedRegion, setSelectedRegion] = useState('전체');
-  const [selectedSchoolLevel, setSelectedSchoolLevel] = useState('전체');
   const [selectedDaysAgo, setSelectedDaysAgo] = useState(null);
   const [sortOrder, setSortOrder] = useState('latest');
+  const [graphMinEdge, setGraphMinEdge] = useState(1);
+  const [graphTopN, setGraphTopN] = useState(90);
+  const [includeGraphDocs, setIncludeGraphDocs] = useState(false);
 
   useEffect(() => {
-    const timer = setTimeout(() => {
-      setDebouncedSearchQuery(searchQuery);
-    }, 300);
+    const timer = setTimeout(() => setDebouncedSearchQuery(searchQuery), 260);
     return () => clearTimeout(timer);
   }, [searchQuery]);
 
-  const docsAbortRef = useRef(null);
-
-  const categories = ["전체", "초중등교육", "고등교육", "AI/디지털 교육", "교육 복지/늘봄", "교권/안전", "글로벌 교육동향"];
-  const schoolLevels = ["전체", "유아/보육", "초등", "중고등", "대학/고등교육", "평생/직업"];
-
-  // 9. 비동기 통신 및 로딩 상태
+  // 9. 로딩 & 알림 상태
   const [loadingDocs, setLoadingDocs] = useState(false);
+  const [loadingTrends, setLoadingTrends] = useState(false);
   const [isCollecting, setIsCollecting] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
-  const [statusToast, setStatusToast] = useState(null);
   const [showScrollTop, setShowScrollTop] = useState(false);
 
+  const docsAbortRef = useRef(null);
+  const trendsAbortRef = useRef(null);
+
   useEffect(() => {
-    const handleScroll = () => {
-      setShowScrollTop(window.scrollY > 280);
-    };
-    window.addEventListener('scroll', handleScroll);
-    return () => window.removeEventListener('scroll', handleScroll);
+    const onScroll = () => setShowScrollTop(window.scrollY > 280);
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
-  const scrollToTop = () => {
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
+  const scrollToTop = useCallback(() => window.scrollTo({ top: 0, behavior: 'smooth' }), []);
 
-  const showStatus = (msg, type = 'info') => {
-    setStatusToast({ msg, type });
-    setTimeout(() => setStatusToast(null), 3500);
-  };
+  const navigateView = useCallback(
+    (nextView) => {
+      if (nextView === activeView) {
+        scrollToTop();
+        return;
+      }
+      runWithViewTransition(() => {
+        setActiveView(nextView);
+      });
+      scrollToTop();
+    },
+    [activeView, scrollToTop]
+  );
 
-  // 정책 목록 CSV 내보내기 함수
-  const exportDocumentsToCSV = useCallback(() => {
-    if (!documents || documents.length === 0) {
-      showStatus("내보낼 정책 문서 데이터가 없습니다.", "info");
-      return;
-    }
+  const showStatus = useCallback((msg, type = 'info') => {
+    if (type === 'success') toast.success(msg);
+    else if (type === 'error') toast.error(msg);
+    else toast(msg);
+  }, []);
 
-    const headers = ["일련번호", "발행기관", "관할지역", "분야", "학교급", "중요도", "제목", "발행일자", "원문URL", "소관부서", "핵심요약"];
-    const rows = documents.map((doc, idx) => [
-      idx + 1,
-      `"${(doc.source_name || '').replace(/"/g, '""')}"`,
-      `"${(doc.region || '').replace(/"/g, '""')}"`,
-      `"${(doc.category || '').replace(/"/g, '""')}"`,
-      `"${(doc.school_level || '').replace(/"/g, '""')}"`,
-      `"${doc.impact_level === 'HIGH' ? '상(중점)' : doc.impact_level === 'LOW' ? '일반' : '중(보통)'}"`,
-      `"${(doc.translated_title || doc.title || '').replace(/"/g, '""')}"`,
-      `"${doc.published_at ? new Date(doc.published_at).toISOString().split('T')[0] : ''}"`,
-      `"${(doc.url || '').replace(/"/g, '""')}"`,
-      `"${(doc.department || '').replace(/"/g, '""')}"`,
-      `"${(doc.summary_3lines || '').replace(/\n/g, ' / ').replace(/"/g, '""')}"`
-    ]);
+  const toggleBookmark = useCallback(
+    (doc) => {
+      setBookmarks((prev) => {
+        const exists = prev.some((b) => b.id === doc.id);
+        if (exists) {
+          showStatus('저장한 자료에서 해제했습니다.', 'info');
+          return prev.filter((b) => b.id !== doc.id);
+        }
+        showStatus('자료를 저장했습니다.', 'success');
+        return [doc, ...prev];
+      });
+    },
+    [showStatus]
+  );
 
-    const csvContent = "\uFEFF" + [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `K-EPASS_교육정책_목록_${new Date().toISOString().split('T')[0]}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    showStatus("정책 목록이 CSV(엑셀 호환) 파일로 다운로드되었습니다.", "success");
-  }, [documents]);
+  const confirmClearAllBookmarks = useCallback(() => {
+    setBookmarks([]);
+    setOnlyBookmarked(false);
+    showStatus('저장한 자료를 모두 비웠습니다.', 'info');
+  }, [showStatus]);
 
-  // API 통신 함수들
+  const exportListToCSV = useCallback(
+    (list, filenamePrefix = 'K-EPASS_교육정책') => {
+      if (!list || list.length === 0) {
+        showStatus('내보낼 정책 자료가 없습니다.', 'info');
+        return;
+      }
+      const headers = ['번호', '발행기관', '지역', '분야', '유형', '구분', '제목', '키워드', '발행일', '원문URL'];
+      const rows = list.map((doc, idx) => [
+        idx + 1,
+        `"${(doc.source_name || '').replace(/"/g, '""')}"`,
+        `"${(doc.region || '').replace(/"/g, '""')}"`,
+        `"${(doc.category || '').replace(/"/g, '""')}"`,
+        `"${(doc.doc_type || 'press').replace(/"/g, '""')}"`,
+        `"${doc.impact_level === 'HIGH' ? '주요 정책' : '일반'}"`,
+        `"${(doc.translated_title || doc.title || '').replace(/"/g, '""')}"`,
+        `"${(doc.keywords || '').replace(/"/g, '""')}"`,
+        `"${doc.published_at ? new Date(doc.published_at).toISOString().split('T')[0] : ''}"`,
+        `"${(doc.url || '').replace(/"/g, '""')}"`,
+      ]);
+      const csvContent = '\uFEFF' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${filenamePrefix}_${new Date().toISOString().split('T')[0]}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showStatus('CSV 파일을 저장했습니다.', 'success');
+    },
+    [showStatus]
+  );
+
+  // API 조회 함수들
   const fetchStats = useCallback(async () => {
     try {
       const res = await fetch(`${API_BASE}/api/stats`);
-      if (res.ok) {
-        const data = await res.json();
-        setStats(data);
-      }
+      if (res.ok) setStats(await res.json());
     } catch (err) {
-      console.error("통계 조회 실패", err);
+      console.error('통계 조회 실패', err);
     }
   }, []);
 
   const fetchDocuments = useCallback(async () => {
-    if (docsAbortRef.current) {
-      docsAbortRef.current.abort();
-    }
+    if (docsAbortRef.current) docsAbortRef.current.abort();
     const controller = new AbortController();
     docsAbortRef.current = controller;
 
     setLoadingDocs(true);
     try {
       const params = new URLSearchParams();
-      if (selectedCategory && selectedCategory !== "전체") params.append("category", selectedCategory);
-      if (selectedRegion && selectedRegion !== "전체") params.append("region", selectedRegion);
-      if (selectedSchoolLevel && selectedSchoolLevel !== "전체") params.append("school_level", selectedSchoolLevel);
-      if (selectedDaysAgo) params.append("days_ago", selectedDaysAgo);
-      if (sortOrder) params.append("sort_by", sortOrder);
-      if (debouncedSearchQuery.trim()) params.append("search", debouncedSearchQuery.trim());
+      if (selectedCategory !== '전체') params.append('category', selectedCategory);
+      if (selectedDocType !== '전체') params.append('doc_type', selectedDocType);
+      if (selectedRegion !== '전체') params.append('region', selectedRegion);
+      if (selectedDaysAgo) params.append('days_ago', String(selectedDaysAgo));
+      if (sortOrder) params.append('sort_by', sortOrder);
+      if (debouncedSearchQuery.trim()) params.append('search', debouncedSearchQuery.trim());
+      params.append('limit', '80');
 
       const res = await fetch(`${API_BASE}/api/documents?${params.toString()}`, {
-        signal: controller.signal
+        signal: controller.signal,
       });
       if (res.ok) {
-        const data = await res.json();
-        setDocuments(data);
+        setDocuments(await res.json());
       }
     } catch (err) {
       if (err?.name === 'AbortError') return;
-      console.error("문서 목록 조회 실패", err);
-      showStatus("정책 보도자료 목록을 불러오지 못했습니다.", "error");
+      console.error('문서 목록 조회 실패', err);
+      showStatus('정책 목록을 불러오지 못했습니다.', 'error');
     } finally {
-      if (docsAbortRef.current === controller) {
-        setLoadingDocs(false);
-      }
+      if (docsAbortRef.current === controller) setLoadingDocs(false);
     }
-  }, [selectedCategory, selectedRegion, selectedSchoolLevel, selectedDaysAgo, sortOrder, debouncedSearchQuery]);
+  }, [
+    selectedCategory,
+    selectedDocType,
+    selectedRegion,
+    selectedDaysAgo,
+    sortOrder,
+    debouncedSearchQuery,
+    showStatus,
+  ]);
+
+  const fetchTrends = useCallback(async () => {
+    if (trendsAbortRef.current) trendsAbortRef.current.abort();
+    const controller = new AbortController();
+    trendsAbortRef.current = controller;
+
+    setLoadingTrends(true);
+    try {
+      const params = new URLSearchParams();
+      if (selectedCategory !== '전체') params.append('category', selectedCategory);
+      if (selectedDocType !== '전체') params.append('doc_type', selectedDocType);
+      if (selectedRegion !== '전체') params.append('region', selectedRegion);
+      if (selectedDaysAgo) params.append('days_ago', String(selectedDaysAgo));
+      if (debouncedSearchQuery.trim()) params.append('search', debouncedSearchQuery.trim());
+      params.append('top_n', String(graphTopN));
+      params.append('min_edge', String(graphMinEdge));
+      if (includeGraphDocs) params.append('include_docs', 'true');
+
+      const res = await fetch(`${API_BASE}/api/analytics/insights?${params.toString()}`, {
+        signal: controller.signal,
+      });
+      if (res.ok) {
+        setTrends(await res.json());
+      }
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
+      console.error('동향 조회 실패', err);
+    } finally {
+      if (trendsAbortRef.current === controller) setLoadingTrends(false);
+    }
+  }, [
+    selectedCategory,
+    selectedDocType,
+    selectedRegion,
+    selectedDaysAgo,
+    debouncedSearchQuery,
+    graphMinEdge,
+    graphTopN,
+    includeGraphDocs,
+  ]);
 
   const fetchReports = useCallback(async () => {
     try {
@@ -260,38 +309,171 @@ export default function App() {
         const data = await res.json();
         setReports(data);
         if (data.length > 0) {
-          setSelectedReport(prev => prev || data[0]);
+          setSelectedReport((prev) => prev || data[0]);
         }
       }
     } catch (err) {
-      console.error("리포트 목록 조회 실패", err);
+      console.error('보고서 목록 조회 실패', err);
     }
   }, []);
 
-  useEffect(() => {
-    fetchStats();
-    fetchReports();
-  }, [fetchStats, fetchReports]);
+  const fetchCollectConfig = useCallback(async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/autosave/config`);
+      if (res.ok) {
+        const data = await res.json();
+        setCollectConfig(data);
+        if (typeof data.running === 'boolean') setIsCollecting(data.running);
+      }
+    } catch (err) {
+      console.error('수집 설정 조회 실패', err);
+    }
+  }, []);
+
+  const saveCollectConfig = useCallback(
+    async (newCfg) => {
+      try {
+        const res = await fetch(`${API_BASE}/api/autosave/config`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(newCfg),
+        });
+        if (res.ok) {
+          const updated = await res.json();
+          setCollectConfig((prev) => ({ ...(prev || {}), ...updated }));
+          showStatus(
+            updated.enabled
+              ? `자동 수집 설정을 저장했습니다 (${updated.interval_minutes}분 간격).`
+              : '자동 수집을 껐습니다.',
+            'success'
+          );
+        }
+      } catch {
+        showStatus('수집 설정을 저장하지 못했습니다.', 'error');
+      }
+    },
+    [showStatus]
+  );
+
+  const openPolicyById = useCallback(
+    async (docId) => {
+      const cached = documents.find((d) => d.id === docId) || bookmarks.find((d) => d.id === docId);
+      if (cached) {
+        setSelectedPolicy(cached);
+        return;
+      }
+      try {
+        const res = await fetch(`${API_BASE}/api/documents/${docId}`);
+        if (res.ok) {
+          setSelectedPolicy(await res.json());
+        } else {
+          showStatus('정책 상세 내용을 불러오지 못했습니다.', 'error');
+        }
+      } catch {
+        showStatus('정책 상세 조회 중 오류가 발생했습니다.', 'error');
+      }
+    },
+    [documents, bookmarks, showStatus]
+  );
 
   useEffect(() => {
-    fetchDocuments();
+    const timer = window.setTimeout(() => {
+      fetchStats();
+      fetchReports();
+      fetchCollectConfig();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [fetchStats, fetchReports, fetchCollectConfig]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      fetchDocuments();
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [fetchDocuments]);
 
-  // 데이터 동기화 수집 트리거 (중복 실행 방지 + /api/collect/status 완료 폴링)
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      fetchTrends();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [fetchTrends]);
+
+  // 백그라운드 수집 실시간 SSE 반영
+  useEffect(() => {
+    if (typeof EventSource === 'undefined') return undefined;
+    const es = new EventSource(`${API_BASE}/api/stream`);
+
+    es.addEventListener('connected', (evt) => {
+      try {
+        const data = JSON.parse(evt.data);
+        setCollectConfig((prev) => ({ ...(prev || {}), ...data }));
+        if (typeof data.running === 'boolean') setIsCollecting(data.running);
+      } catch {}
+    });
+
+    es.addEventListener('collection_started', (evt) => {
+      try {
+        const data = JSON.parse(evt.data);
+        setIsCollecting(true);
+        setLiveProgress({ scanned: 0, total: data.total_sources || 42, added: 0 });
+      } catch {}
+    });
+
+    es.addEventListener('collection_progress', (evt) => {
+      try {
+        const data = JSON.parse(evt.data);
+        setLiveProgress((prev) => ({
+          ...prev,
+          scanned: data.scanned_sources || prev.scanned,
+          total: data.total_sources || prev.total,
+        }));
+      } catch {}
+    });
+
+    es.addEventListener('doc_saved', (evt) => {
+      try {
+        const data = JSON.parse(evt.data);
+        if (!data.document?.id) return;
+        setLiveSavedCount((c) => c + 1);
+        setLiveProgress((prev) => ({ ...prev, added: data.added_so_far || prev.added + 1 }));
+      } catch {}
+    });
+
+    es.addEventListener('collection_finished', (evt) => {
+      try {
+        const data = JSON.parse(evt.data);
+        setIsCollecting(false);
+        fetchStats();
+        fetchDocuments();
+        fetchTrends();
+        fetchCollectConfig();
+        if (data.added_count > 0) {
+          showStatus(`새 자료 ${data.added_count}건을 반영했습니다.`, 'success');
+        }
+      } catch {}
+    });
+
+    es.addEventListener('autosave_config_updated', (evt) => {
+      try {
+        const data = JSON.parse(evt.data);
+        setCollectConfig((prev) => ({ ...(prev || {}), ...data }));
+      } catch {}
+    });
+
+    return () => es.close();
+  }, [fetchStats, fetchDocuments, fetchTrends, fetchCollectConfig, showStatus]);
+
   const triggerCollection = async () => {
     if (isCollecting) return;
     setIsCollecting(true);
-    showStatus(`교육부 및 16개 시도교육청, 해외 공식 채널로부터 최신 정책 데이터를 동기화하는 중입니다...`, "info");
+    showStatus('최신 교육정책 자료를 가져오고 있습니다...', 'info');
     try {
-      const res = await fetch(`${API_BASE}/api/collect?mock=false`, { 
-        method: "POST",
-        headers: getAiHeaders()
-      });
+      const res = await fetch(`${API_BASE}/api/collect?mock=false`, { method: 'POST' });
       const data = await res.json().catch(() => ({}));
       if (data.started === false) {
-        showStatus(data.message || "이미 수집이 진행 중입니다.", "info");
+        showStatus(data.message || '이미 수집이 진행 중입니다.', 'info');
       }
-
       const pollStatus = async () => {
         try {
           const stRes = await fetch(`${API_BASE}/api/collect/status`);
@@ -303,324 +485,278 @@ export default function App() {
           if (st.running) {
             setTimeout(pollStatus, 3000);
           } else {
-            await Promise.all([fetchDocuments(), fetchStats()]);
+            await Promise.all([fetchDocuments(), fetchTrends(), fetchStats()]);
             setIsCollecting(false);
-            if (st.last_error) {
-              showStatus(`동기화 중 오류가 발생했습니다: ${st.last_error}`, "error");
-            } else {
-              const failCnt = Array.isArray(st.failed_sources) ? st.failed_sources.length : 0;
-              const failNote = failCnt > 0 ? ` · 미수집 ${failCnt}개 기관` : '';
-              showStatus(`정책 데이터 동기화 완료 (신규 ${st.added_count ?? 0}건 수집${failNote})`, "success");
-            }
+            showStatus(`수집 완료 (새 자료 ${st.added_count ?? 0}건)`, 'success');
           }
         } catch {
           setIsCollecting(false);
         }
       };
-
       setTimeout(pollStatus, 3000);
     } catch {
-      showStatus("데이터 동기화 요청 전달에 실패했습니다.", "error");
+      showStatus('수집 요청에 실패했습니다.', 'error');
       setIsCollecting(false);
     }
   };
 
-  // 정책 동향 종합 보고서 생성 트리거 (테마 및 개인 API 키 반영)
-  const triggerGenerateReport = async (theme = "전체 종합") => {
+  const triggerGenerateReport = async (themeName = '전체 종합', daysAgo = null) => {
     setIsGenerating(true);
-    const themeName = typeof theme === 'string' ? theme : "전체 종합";
-    showStatus(`'${themeName}' 현안을 종합하여 공문서 표준 정책 동향 분석 보고서를 작성 중입니다...`, "info");
+    const safeTheme = typeof themeName === 'string' ? themeName : '전체 종합';
+    showStatus(`'${safeTheme}' 보고서를 작성하고 있습니다...`, 'info');
     try {
-      const res = await fetch(`${API_BASE}/api/reports/generate?theme=${encodeURIComponent(themeName)}`, { 
-        method: "POST",
-        headers: getAiHeaders()
+      const params = new URLSearchParams({ theme: safeTheme });
+      if (daysAgo) params.append('days_ago', String(daysAgo));
+      const res = await fetch(`${API_BASE}/api/reports/generate?${params.toString()}`, {
+        method: 'POST',
       });
       if (res.ok) {
         const newReport = await res.json();
         setSelectedReport(newReport);
         await fetchReports();
-        if (!isMobile) {
-          setIsReportModalOpen(true);
-        } else {
-          setActiveView('reports');
-        }
-        showStatus(`[${themeName}] 정책 동향 종합 분석 보고서가 생성되었습니다.`, "success");
+        navigateView('reports');
+        showStatus('새 보고서를 만들었습니다.', 'success');
+      } else {
+        showStatus('보고서를 만들지 못했습니다.', 'error');
       }
     } catch {
-      showStatus("보고서 생성에 실패했습니다.", "error");
+      showStatus('보고서 작성 중 오류가 발생했습니다.', 'error');
     } finally {
       setIsGenerating(false);
     }
   };
 
-  // 개별 문서 정책 요약 재분석 트리거
-  const reanalyzeDocument = async (docId) => {
-    showStatus(`해당 정책 문서에 대해 요약 재분석을 실행합니다...`, "info");
-    try {
-      const res = await fetch(`${API_BASE}/api/documents/${docId}/re-analyze`, {
-        method: "POST",
-        headers: getAiHeaders()
-      });
-      if (res.ok) {
-        const updatedDoc = await res.json();
-        setDocuments(prev => prev.map(d => d.id === docId ? updatedDoc : d));
-        setBookmarks(prev => prev.map(d => d.id === docId ? updatedDoc : d));
-        if (selectedPolicyForModal && selectedPolicyForModal.id === docId) {
-          setSelectedPolicyForModal(updatedDoc);
-        }
-        showStatus("정책 요약 및 중요도 재분석이 완료되었습니다.", "success");
-      } else {
-        showStatus("재분석 요청에 실패했습니다.", "error");
-      }
-    } catch {
-      showStatus("재분석 통신 중 오류가 발생했습니다.", "error");
-    }
-  };
-
-  // 필터 초기화
-  const handleResetFilters = () => {
-    setActiveView('feed');
+  const handleResetFilters = useCallback(() => {
     setSelectedCategory('전체');
+    setSelectedDocType('전체');
     setSelectedRegion('전체');
-    setSelectedSchoolLevel('전체');
+    setSelectedDaysAgo(null);
     setSearchQuery('');
+    setOnlyBookmarked(false);
     scrollToTop();
-  };
+  }, [scrollToTop]);
 
-  // 정렬 처리
-  // 정렬은 서버 측에서 sort_by 파라미터로 처리됨
-  const sortedDocuments = documents;
-
-  // 상단 속보 아이템
-  const topBriefings = documents
-    .filter(d => (d.source_name || '').includes('교육부') || (d.summary_3lines && d.summary_3lines.length > 30))
-    .slice(0, 4);
-
-  // 스크랩 뷰 선택 시 표시할 문서 목록
-  const displayDocuments = activeView === 'scraps' && !isMobile ? bookmarks : sortedDocuments;
-
-  // 모바일 리포트 복사/다운로드
-  const handleCopyMobileReport = () => {
-    if (!selectedReport) return;
-    navigator.clipboard.writeText(selectedReport.content);
-    setCopiedReport(true);
-    setTimeout(() => setCopiedReport(false), 2000);
-  };
-
-  const handleDownloadMobileReport = () => {
-    if (!selectedReport) return;
-    const blob = new Blob([selectedReport.content], { type: 'text/markdown' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${selectedReport.title}.md`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-  };
+  const handleLogoClick = useCallback(() => {
+    navigateView('feed');
+    handleResetFilters();
+  }, [navigateView, handleResetFilters]);
 
   return (
-    <div className="app-shell">
-      {/* 1. 기기별 전용 헤더 렌더링 (PC vs 모바일 완전 분리) */}
-      {isMobile ? (
-        <MobileHeader
-          onLogoClick={handleResetFilters}
-          searchQuery={searchQuery}
-          setSearchQuery={setSearchQuery}
-          onCollect={triggerCollection}
-          isCollecting={isCollecting}
-          theme={theme}
-          toggleTheme={toggleTheme}
-          onOpenApiKeyModal={() => setActiveView(prev => prev === 'settings' ? 'feed' : 'settings')}
-          hasApiKey={Boolean(geminiApiKey && geminiApiKey.trim())}
-          activeView={activeView}
-        />
-      ) : (
-        <PCHeader
-          onLogoClick={handleResetFilters}
-          searchQuery={searchQuery}
-          setSearchQuery={setSearchQuery}
-          onCollect={triggerCollection}
-          isCollecting={isCollecting}
-          onGenerateReport={() => triggerGenerateReport("전체 종합")}
-          isGenerating={isGenerating}
-          theme={theme}
-          toggleTheme={toggleTheme}
-          totalChannels={stats ? (stats.korean_count > 0 ? 28 : 16) : 28}
-          onOpenApiKeyModal={() => setActiveView(prev => prev === 'settings' ? 'feed' : 'settings')}
-          hasApiKey={Boolean(geminiApiKey && geminiApiKey.trim())}
-          currentModel={geminiModel}
-          activeView={activeView}
-        />
-      )}
+    <TooltipProvider>
+      <div className="min-h-screen flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+          <TopHeader
+            activeView={activeView}
+            setActiveView={navigateView}
+            onLogoClick={handleLogoClick}
+            searchQuery={searchQuery}
+            setSearchQuery={setSearchQuery}
+            onOpenCommand={() => setIsCommandOpen(true)}
+            isCollecting={isCollecting}
+            theme={theme}
+            toggleTheme={toggleTheme}
+            autoCollectEnabled={collectConfig ? Boolean(collectConfig.enabled) : true}
+            liveSavedCount={liveSavedCount}
+            onOpenCollect={() => setIsCollectModalOpen(true)}
+            isMobile={isMobile}
+          />
 
-      {/* 2. 기기별 전용 본문 뷰 렌더링 (PC vs 모바일 완전 분리) */}
-      <div className="app-body" style={{ marginTop: isMobile ? '52px' : '62px' }}>
-        <div className="dashboard-container" style={{ padding: isMobile ? '12px 14px 84px 14px' : '24px 20px 80px 20px' }}>
-          {activeView === 'settings' ? (
-            /* 분석 엔진 관리 센터 전용 페이지 */
-            <EngineSettingsPage
-              apiKey={geminiApiKey}
-              setApiKey={setGeminiApiKey}
-              model={geminiModel}
-              setModel={setGeminiModel}
-              onBack={() => setActiveView('feed')}
-              onSaveSuccess={(msg) => showStatus(msg, 'success')}
-              bookmarksCount={bookmarks.length}
-              onClearAllBookmarks={clearAllBookmarks}
-            />
-          ) : isMobile ? (
-            /* 모바일 전용 5대 독립 화면 렌더러 */
-            <MobileView
-              activeView={activeView}
-              setActiveView={setActiveView}
-              topBriefings={topBriefings}
-              documents={documents}
-              displayDocuments={displayDocuments}
-              loadingDocs={loadingDocs}
-              bookmarks={bookmarks}
-              toggleBookmark={toggleBookmark}
-              onOpenDetail={(doc) => setSelectedPolicyForModal(doc)}
-              setSearchQuery={setSearchQuery}
-              scrollToTop={scrollToTop}
-              categories={categories}
-              selectedCategory={selectedCategory}
-              setSelectedCategory={setSelectedCategory}
-              selectedRegion={selectedRegion}
-              setSelectedRegion={setSelectedRegion}
-              schoolLevels={schoolLevels}
-              selectedSchoolLevel={selectedSchoolLevel}
-              setSelectedSchoolLevel={setSelectedSchoolLevel}
-              selectedDaysAgo={selectedDaysAgo}
-              setSelectedDaysAgo={setSelectedDaysAgo}
-              sortOrder={sortOrder}
-              setSortOrder={setSortOrder}
-              fetchDocuments={fetchDocuments}
-              onResetFilters={handleResetFilters}
-              onOpenMobileFilter={() => setIsMobileFilterOpen(true)}
-              onExportCSV={exportDocumentsToCSV}
-              selectedReport={selectedReport}
-              triggerGenerateReport={triggerGenerateReport}
-              isGenerating={isGenerating}
-              handleCopyMobileReport={handleCopyMobileReport}
-              handleDownloadMobileReport={handleDownloadMobileReport}
-              copiedReport={copiedReport}
-              stats={stats}
-              clearAllBookmarks={clearAllBookmarks}
-              removeBookmark={removeBookmark}
-              onReanalyzePolicy={reanalyzeDocument}
-            />
-          ) : (
-            /* PC 전용 2열 대시보드 (본문 68% : 위젯 32%) */
-            <PCView
-              topBriefings={topBriefings}
-              documents={documents}
-              displayDocuments={displayDocuments}
-              loadingDocs={loadingDocs}
-              bookmarks={bookmarks}
-              toggleBookmark={toggleBookmark}
-              onOpenDetail={(doc) => setSelectedPolicyForModal(doc)}
-              setSearchQuery={setSearchQuery}
-              scrollToTop={scrollToTop}
-              categories={categories}
-              selectedCategory={selectedCategory}
-              setSelectedCategory={setSelectedCategory}
-              selectedRegion={selectedRegion}
-              setSelectedRegion={setSelectedRegion}
-              schoolLevels={schoolLevels}
-              selectedSchoolLevel={selectedSchoolLevel}
-              setSelectedSchoolLevel={setSelectedSchoolLevel}
-              selectedDaysAgo={selectedDaysAgo}
-              setSelectedDaysAgo={setSelectedDaysAgo}
-              sortOrder={sortOrder}
-              setSortOrder={setSortOrder}
-              fetchDocuments={fetchDocuments}
-              activeView={activeView}
-              setActiveView={setActiveView}
-              onResetFilters={handleResetFilters}
-              onExportCSV={exportDocumentsToCSV}
-              selectedReport={selectedReport}
-              triggerGenerateReport={triggerGenerateReport}
-              isGenerating={isGenerating}
-              setIsReportModalOpen={setIsReportModalOpen}
-              stats={stats}
-              onReanalyzePolicy={reanalyzeDocument}
-            />
+          <main className="app-main mt-[var(--header-height)] flex w-full flex-1 justify-center">
+            <div className="workspace-container flex w-full max-w-[var(--container-max-width)] flex-col gap-5 px-3.5 pt-4 pb-22 sm:px-6 sm:pt-6 sm:pb-16">
+              {activeView === 'feed' && (
+                <PolicyFeedView
+                  documents={documents}
+                  loadingDocs={loadingDocs}
+                  bookmarks={bookmarks}
+                  onlyBookmarked={onlyBookmarked}
+                  setOnlyBookmarked={setOnlyBookmarked}
+                  toggleBookmark={toggleBookmark}
+                  clearAllBookmarks={() => setIsClearBookmarksOpen(true)}
+                  onOpenDetail={(doc) => setSelectedPolicy(doc)}
+                  searchQuery={searchQuery}
+                  setSearchQuery={setSearchQuery}
+                  selectedCategory={selectedCategory}
+                  setSelectedCategory={setSelectedCategory}
+                  selectedDocType={selectedDocType}
+                  setSelectedDocType={setSelectedDocType}
+                  selectedRegion={selectedRegion}
+                  setSelectedRegion={setSelectedRegion}
+                  selectedDaysAgo={selectedDaysAgo}
+                  setSelectedDaysAgo={setSelectedDaysAgo}
+                  sortOrder={sortOrder}
+                  setSortOrder={setSortOrder}
+                  docTypeCounts={stats?.doc_types || {}}
+                  categoryCounts={stats?.categories || {}}
+                  totalStatsCount={stats?.total_documents}
+                  onResetFilters={handleResetFilters}
+                  onExportCSV={exportListToCSV}
+                />
+              )}
+
+              {activeView === 'trends' && (
+                <Suspense fallback={<InsightsSkeleton />}>
+                  <InsightsView
+                    trends={trends}
+                    theme={theme}
+                    loading={loadingTrends}
+                    selectedCategory={selectedCategory}
+                    setSelectedCategory={setSelectedCategory}
+                    selectedDocType={selectedDocType}
+                    setSelectedDocType={setSelectedDocType}
+                    selectedRegion={selectedRegion}
+                    setSelectedRegion={setSelectedRegion}
+                    selectedDaysAgo={selectedDaysAgo}
+                    setSelectedDaysAgo={setSelectedDaysAgo}
+                    minEdge={graphMinEdge}
+                    setMinEdge={setGraphMinEdge}
+                    graphTopN={graphTopN}
+                    setGraphTopN={setGraphTopN}
+                    includeGraphDocs={includeGraphDocs}
+                    setIncludeGraphDocs={setIncludeGraphDocs}
+                    onResetFilters={handleResetFilters}
+                    onOpenPolicyById={openPolicyById}
+                    onFilterFeedByKeyword={(kw) => {
+                      setOnlyBookmarked(false);
+                      setSearchQuery(kw);
+                      navigateView('feed');
+                    }}
+                    onFilterFeedByCategory={(cat) => {
+                      setOnlyBookmarked(false);
+                      setSelectedCategory(cat);
+                      navigateView('feed');
+                    }}
+                    onFilterFeedByRegion={(reg) => {
+                      setOnlyBookmarked(false);
+                      setSelectedRegion(
+                        reg.startsWith('해외') || reg.startsWith('국제기구') ? '해외' : reg
+                      );
+                      navigateView('feed');
+                    }}
+                  />
+                </Suspense>
+              )}
+
+              {activeView === 'reports' && (
+                <Suspense fallback={<PolicyCardSkeleton count={3} />}>
+                  <ReportsView
+                    reports={reports}
+                    selectedReport={selectedReport}
+                    setSelectedReport={setSelectedReport}
+                    onGenerateReport={triggerGenerateReport}
+                    isGenerating={isGenerating}
+                  />
+                </Suspense>
+              )}
+            </div>
+          </main>
+
+          {isMobile && (
+            <BottomMobileNav activeView={activeView} setActiveView={navigateView} />
           )}
-        </div>
+
+          {/* 맨 위로 이동 플로팅 버튼 */}
+          <AppTooltip content="맨 위로 이동" side="left">
+            <button
+              type="button"
+              onClick={scrollToTop}
+              aria-label="맨 위로 이동"
+              className={cn(
+                'scroll-top-btn fixed right-4 bottom-20 md:right-6 md:bottom-6 z-[90]',
+                'flex h-10 w-10 items-center justify-center rounded-full',
+                'border border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--text-secondary)] shadow-[var(--shadow-sm)]',
+                'transition-all duration-200 hover:border-[var(--accent)] hover:bg-[var(--accent)] hover:text-white',
+                showScrollTop
+                  ? 'opacity-100 translate-y-0 pointer-events-auto'
+                  : 'opacity-0 translate-y-2 pointer-events-none'
+              )}
+            >
+              <ArrowUp size={16} />
+            </button>
+          </AppTooltip>
+
+          {/* 글로벌 ⌘K 커맨드 팔레트 (온디맨드 지연 로드) */}
+          {isCommandOpen && (
+            <Suspense fallback={null}>
+              <CommandPalette
+                open={isCommandOpen}
+                onOpenChange={setIsCommandOpen}
+                documents={documents}
+                theme={theme}
+                onToggleTheme={toggleTheme}
+                onNavigateView={navigateView}
+                onSelectCategory={(cat) => {
+                  setOnlyBookmarked(false);
+                  setSelectedCategory(cat);
+                  navigateView('feed');
+                }}
+                onApplySearch={(q) => {
+                  setOnlyBookmarked(false);
+                  setSearchQuery(q);
+                  navigateView('feed');
+                }}
+                onOpenPolicy={(doc) => setSelectedPolicy(doc)}
+                onOpenCollect={() => setIsCollectModalOpen(true)}
+                onResetFilters={handleResetFilters}
+                onToggleBookmarks={() => {
+                  setOnlyBookmarked(true);
+                  navigateView('feed');
+                }}
+              />
+            </Suspense>
+          )}
+
+          {/* 에디토리얼 정책 상세 읽기 시트 */}
+          <PolicyDetailModal
+            policy={selectedPolicy}
+            onClose={() => setSelectedPolicy(null)}
+            isBookmarked={
+              selectedPolicy ? bookmarks.some((b) => b.id === selectedPolicy.id) : false
+            }
+            onToggleBookmark={toggleBookmark}
+            onNotify={showStatus}
+          />
+
+          {/* 자료 수집 제어 센터 (온디맨드 지연 로드) */}
+          {isCollectModalOpen && (
+            <Suspense fallback={null}>
+              <CollectModal
+                isOpen={isCollectModalOpen}
+                onClose={() => setIsCollectModalOpen(false)}
+                config={collectConfig}
+                onSaveConfig={saveCollectConfig}
+                onCollectNow={triggerCollection}
+                isCollecting={isCollecting}
+                liveProgress={liveProgress}
+                stats={stats}
+              />
+            </Suspense>
+          )}
+
+          {/* 저장한 자료 전체 비우기 확인 AlertDialog (window.confirm 대체) */}
+          <AppAlertDialog
+            open={isClearBookmarksOpen}
+            onOpenChange={setIsClearBookmarksOpen}
+            title="저장한 자료를 모두 비우시겠습니까?"
+            description={`현재 북마크된 ${bookmarks.length}건의 정책 목록이 브라우저에서 삭제됩니다. 원본 정책 자료는 삭제되지 않습니다.`}
+            confirmLabel="전체 비우기"
+            cancelLabel="취소"
+            danger
+            onConfirm={confirmClearAllBookmarks}
+          />
+
+          {/* Sonner 스택형 토스트 알림 */}
+          <Toaster
+            theme={theme}
+            position="bottom-center"
+            richColors
+            offset={isMobile ? 74 : 24}
+            toastOptions={{
+              style: {
+                fontFamily: 'var(--font-sans)',
+                borderRadius: '12px',
+              },
+            }}
+          />
       </div>
-
-      {/* 3. 모바일 전용 5탭 하단 내비게이션 바 */}
-      {isMobile && (
-        <BottomMobileNav
-          activeView={activeView}
-          setActiveView={(view) => {
-            setActiveView(view);
-            scrollToTop();
-          }}
-          scrapCount={bookmarks.length}
-        />
-      )}
-
-      {/* 4. 플로팅 맨 위로 스크롤 버튼 */}
-      <button
-        className={`scroll-top-btn ${showScrollTop ? 'visible' : ''}`}
-        onClick={scrollToTop}
-        title="맨 위로 이동"
-        aria-label="맨 위로 스크롤"
-        style={{ bottom: isMobile ? '70px' : '28px', right: isMobile ? '16px' : '28px' }}
-      >
-        <ArrowUp size={18} />
-      </button>
-
-      {/* 5. 모바일 전용 상세 필터 슬라이드업 바텀시트 */}
-      {isMobile && (
-        <MobileFilterSheet
-          isOpen={isMobileFilterOpen}
-          onClose={() => setIsMobileFilterOpen(false)}
-          selectedRegion={selectedRegion}
-          setSelectedRegion={setSelectedRegion}
-          schoolLevels={schoolLevels}
-          selectedSchoolLevel={selectedSchoolLevel}
-          setSelectedSchoolLevel={setSelectedSchoolLevel}
-          selectedDaysAgo={selectedDaysAgo}
-          setSelectedDaysAgo={setSelectedDaysAgo}
-          sortOrder={sortOrder}
-          setSortOrder={setSortOrder}
-          onReset={handleResetFilters}
-        />
-      )}
-
-      {/* 6. 정책 원문 전문 열람 모달 (공통) */}
-      <PolicyDetailModal
-        policy={selectedPolicyForModal}
-        onClose={() => setSelectedPolicyForModal(null)}
-        isBookmarked={selectedPolicyForModal ? bookmarks.some(b => b.id === selectedPolicyForModal.id) : false}
-        onToggleBookmark={toggleBookmark}
-      />
-
-      {/* 7. AI 정책 리포트 전문 모달 (PC 전용) */}
-      {!isMobile && (
-        <AIReportModal
-          isOpen={isReportModalOpen}
-          onClose={() => setIsReportModalOpen(false)}
-          reports={reports}
-          selectedReport={selectedReport}
-          setSelectedReport={setSelectedReport}
-        />
-      )}
-
-      {/* 8. 상태 토스트 알림 */}
-      {statusToast && (
-        <div className={`status-toast ${statusToast.type}`}>
-          {statusToast.type === 'success' ? (
-            <CheckCircle2 size={16} />
-          ) : (
-            <AlertCircle size={16} />
-          )}
-          <span>{statusToast.msg}</span>
-        </div>
-      )}
-    </div>
+    </TooltipProvider>
   );
 }

@@ -42,6 +42,11 @@ test.json
 backend/test_gbe.py
 backend/test_gbe_board.py
 
+# PyInstaller executable build outputs
+build/
+release/
+*.spec
+
 # Logs
 logs/
 *.log

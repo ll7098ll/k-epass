@@ -1,0 +1,152 @@
+/* ==========================================================================
+   K-EPASS 공문서 동향 보고서 에디토리얼 타이포그래피 (markdown.css)
+   ========================================================================== */
+
+.markdown-report-content {
+  color: var(--text-primary);
+  font-size: 14.5px;
+  line-height: 1.82;
+  word-break: keep-all;
+}
+
+.markdown-report-content h1 {
+  font-size: 21px;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  line-height: 1.38;
+  margin: 0 0 18px 0;
+  padding-bottom: 12px;
+  border-bottom: 1.5px solid var(--border-default);
+  color: var(--text-primary);
+  text-wrap: balance;
+}
+
+.markdown-report-content h2 {
+  font-size: 16.5px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.42;
+  margin: 28px 0 12px 0;
+  padding: 6px 0 6px 12px;
+  border-left: 3px solid var(--accent);
+  color: var(--text-primary);
+  scroll-margin-top: 84px;
+  text-wrap: balance;
+}
+
+.markdown-report-content h3 {
+  font-size: 14.5px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  margin: 18px 0 8px 0;
+  color: var(--text-primary);
+}
+
+.markdown-report-content h4 {
+  font-size: 13.5px;
+  font-weight: 600;
+  margin: 14px 0 6px 0;
+  color: var(--text-secondary);
+}
+
+.markdown-report-content p {
+  margin: 7px 0;
+  color: var(--text-secondary);
+  text-wrap: pretty;
+}
+
+.markdown-report-content strong {
+  color: var(--text-primary);
+  font-weight: 700;
+}
+
+.markdown-report-content blockquote {
+  margin: 14px 0 16px 0;
+  padding: 13px 16px;
+  border-left: 3px solid var(--accent);
+  background-color: color-mix(in oklch, var(--accent-soft) 55%, var(--bg-canvas));
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  color: var(--text-secondary);
+  font-size: 13.5px;
+  line-height: 1.72;
+}
+
+.markdown-report-content ul,
+.markdown-report-content ol {
+  margin: 9px 0;
+  padding-left: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--text-secondary);
+}
+
+.markdown-report-content ul {
+  list-style-type: disc;
+}
+
+.markdown-report-content ol {
+  list-style-type: decimal;
+}
+
+.markdown-report-content li::marker {
+  color: var(--accent);
+}
+
+.markdown-report-content code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background-color: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+}
+
+.markdown-report-content .md-divider {
+  border: none;
+  border-top: 1px solid var(--border-subtle);
+  margin: 22px 0;
+}
+
+.table-responsive {
+  width: 100%;
+  overflow-x: auto;
+  margin: 14px 0;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+}
+
+.md-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.md-table th,
+.md-table td {
+  padding: 10px 13px;
+  border-bottom: 1px solid var(--border-subtle);
+  text-align: left;
+  vertical-align: top;
+}
+
+.md-table tr:last-child td {
+  border-bottom: none;
+}
+
+.md-table th {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  background-color: var(--bg-subtle);
+  white-space: nowrap;
+}
+
+.md-table td {
+  color: var(--text-secondary);
+}
+
+.md-table tbody tr:hover td {
+  background-color: var(--bg-hover);
+}

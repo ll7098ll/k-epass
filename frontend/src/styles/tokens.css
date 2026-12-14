@@ -1,0 +1,337 @@
+/* ==========================================================================
+   K-EPASS · 교육정책 — 2026 OKLCH 디자인 토큰 & 모던 CSS 시스템 (tokens.css)
+   - KRDS 공공 신뢰감 × Neo-Editorial SaaS (Warm Paper · Deep Indigo · Obsidian)
+   - OKLCH 지각 균일 팔레트 + 4단계 광학 표면 레이어 + 12대 분야 시맨틱 컬러
+   - Baseline CSS: @theme, color-mix(in oklch), @starting-style, interpolate-size
+   ========================================================================== */
+
+@theme {
+  --font-sans: "Pretendard GOV Variable", "Pretendard GOV", "Pretendard Variable", Pretendard,
+    -apple-system, BlinkMacSystemFont, system-ui, "Apple SD Gothic Neo", "Noto Sans KR",
+    "Malgun Gothic", sans-serif;
+  --font-mono: ui-monospace, "JetBrains Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --color-canvas: var(--bg-canvas);
+  --color-surface: var(--bg-surface);
+  --color-elevated: var(--bg-elevated);
+  --color-subtle: var(--bg-subtle);
+  --color-hover: var(--bg-hover);
+  --color-input: var(--bg-input);
+
+  --color-ink: var(--text-primary);
+  --color-ink-secondary: var(--text-secondary);
+  --color-ink-muted: var(--text-muted);
+  --color-ink-dim: var(--text-dim);
+
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-border: var(--accent-border);
+  --color-signal: var(--signal);
+
+  --color-line: var(--border-default);
+  --color-line-subtle: var(--border-subtle);
+  --color-line-strong: var(--border-strong);
+
+  --color-status-ok: var(--status-ok);
+  --color-status-alert: var(--status-alert);
+  --color-status-warm: var(--status-warm);
+}
+
+:root {
+  --font-sans: "Pretendard GOV Variable", "Pretendard GOV", "Pretendard Variable", Pretendard,
+    -apple-system, BlinkMacSystemFont, system-ui, "Apple SD Gothic Neo", "Noto Sans KR",
+    "Malgun Gothic", sans-serif;
+  --font-mono: ui-monospace, "JetBrains Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --header-height: 60px;
+  --container-max-width: 1200px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 18px;
+
+  interpolate-size: allow-keywords;
+}
+
+/* --------------------------------------------------------------------------
+   1. 라이트 모드 (Warm Archival Paper · Deep Policy Indigo · Emerald Signal)
+   -------------------------------------------------------------------------- */
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --bg-canvas: oklch(0.976 0.004 85);
+  --bg-surface: oklch(1 0 0);
+  --bg-card: oklch(1 0 0);
+  --bg-elevated: oklch(0.99 0.002 85);
+  --bg-subtle: oklch(0.952 0.005 85);
+  --bg-hover: oklch(0.964 0.006 250);
+  --bg-input: oklch(0.958 0.004 85);
+  --bg-glass: oklch(1 0 0 / 0.82);
+
+  --border-default: oklch(0.895 0.006 85);
+  --border-subtle: oklch(0.932 0.005 85);
+  --border-strong: oklch(0.815 0.01 250);
+  --surface-highlight: inset 0 1px 0 oklch(1 0 0 / 0.85);
+
+  --text-primary: oklch(0.205 0.016 258);
+  --text-secondary: oklch(0.415 0.016 258);
+  --text-muted: oklch(0.555 0.014 258);
+  --text-dim: oklch(0.675 0.012 258);
+  --text-inverse: oklch(0.99 0 0);
+
+  --accent: oklch(0.365 0.095 256);
+  --accent-hover: oklch(0.305 0.1 256);
+  --accent-soft: oklch(0.945 0.022 252);
+  --accent-border: oklch(0.82 0.05 252);
+  --accent-ring: oklch(0.48 0.12 256 / 0.18);
+
+  --signal: oklch(0.57 0.13 166);
+  --signal-soft: oklch(0.945 0.03 166);
+
+  --status-ok: oklch(0.51 0.12 162);
+  --status-ok-soft: oklch(0.945 0.032 162);
+  --status-alert: oklch(0.54 0.175 22);
+  --status-alert-soft: oklch(0.955 0.032 22);
+  --status-warm: oklch(0.58 0.12 65);
+  --status-warm-soft: oklch(0.958 0.03 65);
+
+  /* 4색 주제 팔레트 (워드클라우드 · 지식 그래프 공용) */
+  --tone-0: oklch(0.38 0.1 256);
+  --tone-1: oklch(0.47 0.09 225);
+  --tone-2: oklch(0.49 0.095 168);
+  --tone-3: oklch(0.55 0.105 60);
+
+  /* 12대 교육정책 분야 시맨틱 베이스 컬러 */
+  --cat-ai: oklch(0.52 0.17 256);
+  --cat-exam: oklch(0.51 0.17 292);
+  --cat-curriculum: oklch(0.51 0.12 180);
+  --cat-higher: oklch(0.49 0.16 270);
+  --cat-career: oklch(0.51 0.13 155);
+  --cat-care: oklch(0.58 0.14 68);
+  --cat-inclusion: oklch(0.53 0.16 348);
+  --cat-teacher: oklch(0.51 0.13 230);
+  --cat-safety: oklch(0.54 0.18 18);
+  --cat-admin: oklch(0.49 0.04 252);
+  --cat-global: oklch(0.51 0.15 262);
+  --cat-k12: oklch(0.50 0.11 195);
+
+  /* 옵시디언 스타일 그래프 캔버스 토큰 */
+  --graph-bg: oklch(0.985 0.003 85);
+  --graph-dot: rgba(23, 25, 28, 0.06);
+  --graph-edge: oklch(0.84 0.008 250);
+  --graph-edge-active: oklch(0.38 0.1 256);
+  --graph-node-stroke: oklch(0.99 0.002 85);
+  --graph-label: oklch(0.24 0.015 258);
+  --graph-label-halo: rgba(252, 252, 250, 0.92);
+
+  --shadow-xs: 0 1px 2px oklch(0.2 0.02 258 / 0.04);
+  --shadow-sm: 0 1px 3px oklch(0.2 0.02 258 / 0.05), 0 4px 12px oklch(0.2 0.02 258 / 0.04);
+  --shadow-md: 0 4px 12px oklch(0.2 0.02 258 / 0.06), 0 16px 36px oklch(0.2 0.02 258 / 0.09);
+  --shadow-lg: 0 12px 28px oklch(0.2 0.02 258 / 0.1), 0 28px 60px oklch(0.2 0.02 258 / 0.14);
+}
+
+/* --------------------------------------------------------------------------
+   2. 다크 모드 (Obsidian Slate · Luminous Cobalt · Emerald Signal)
+   -------------------------------------------------------------------------- */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg-canvas: oklch(0.155 0.012 260);
+  --bg-surface: oklch(0.195 0.014 260);
+  --bg-card: oklch(0.195 0.014 260);
+  --bg-elevated: oklch(0.232 0.016 260);
+  --bg-subtle: oklch(0.248 0.016 260);
+  --bg-hover: oklch(0.27 0.02 258);
+  --bg-input: oklch(0.172 0.013 260);
+  --bg-glass: oklch(0.195 0.014 260 / 0.82);
+
+  --border-default: oklch(1 0 0 / 0.095);
+  --border-subtle: oklch(1 0 0 / 0.055);
+  --border-strong: oklch(1 0 0 / 0.18);
+  --surface-highlight: inset 0 1px 0 oklch(1 0 0 / 0.06);
+
+  --text-primary: oklch(0.955 0.006 255);
+  --text-secondary: oklch(0.79 0.012 255);
+  --text-muted: oklch(0.62 0.014 255);
+  --text-dim: oklch(0.47 0.014 255);
+  --text-inverse: oklch(0.16 0.012 260);
+
+  --accent: oklch(0.71 0.13 252);
+  --accent-hover: oklch(0.77 0.13 252);
+  --accent-soft: oklch(0.71 0.13 252 / 0.15);
+  --accent-border: oklch(0.71 0.13 252 / 0.34);
+  --accent-ring: oklch(0.71 0.13 252 / 0.28);
+
+  --signal: oklch(0.74 0.14 166);
+  --signal-soft: oklch(0.74 0.14 166 / 0.15);
+
+  --status-ok: oklch(0.72 0.135 162);
+  --status-ok-soft: oklch(0.72 0.135 162 / 0.15);
+  --status-alert: oklch(0.71 0.165 20);
+  --status-alert-soft: oklch(0.71 0.165 20 / 0.16);
+  --status-warm: oklch(0.76 0.125 70);
+  --status-warm-soft: oklch(0.76 0.125 70 / 0.16);
+
+  --tone-0: oklch(0.73 0.125 252);
+  --tone-1: oklch(0.72 0.105 215);
+  --tone-2: oklch(0.73 0.115 168);
+  --tone-3: oklch(0.76 0.115 68);
+
+  --cat-ai: oklch(0.73 0.15 252);
+  --cat-exam: oklch(0.74 0.15 292);
+  --cat-curriculum: oklch(0.74 0.12 180);
+  --cat-higher: oklch(0.73 0.14 270);
+  --cat-career: oklch(0.74 0.13 155);
+  --cat-care: oklch(0.78 0.13 72);
+  --cat-inclusion: oklch(0.74 0.15 348);
+  --cat-teacher: oklch(0.75 0.13 230);
+  --cat-safety: oklch(0.72 0.165 20);
+  --cat-admin: oklch(0.71 0.035 252);
+  --cat-global: oklch(0.74 0.14 262);
+  --cat-k12: oklch(0.74 0.11 195);
+
+  --graph-bg: oklch(0.165 0.013 260);
+  --graph-dot: rgba(255, 255, 255, 0.05);
+  --graph-edge: oklch(0.32 0.02 258);
+  --graph-edge-active: oklch(0.73 0.125 252);
+  --graph-node-stroke: oklch(0.165 0.013 260);
+  --graph-label: oklch(0.91 0.008 255);
+  --graph-label-halo: rgba(18, 21, 28, 0.9);
+
+  --shadow-xs: 0 1px 2px oklch(0 0 0 / 0.3);
+  --shadow-sm: 0 2px 10px oklch(0 0 0 / 0.34);
+  --shadow-md: 0 12px 32px oklch(0 0 0 / 0.48);
+  --shadow-lg: 0 24px 60px oklch(0 0 0 / 0.62);
+}
+
+/* --------------------------------------------------------------------------
+   3. 모던 CSS 유틸리티 (@starting-style, scroll fade mask, container query)
+   -------------------------------------------------------------------------- */
+.scroll-fade-x {
+  mask-image: linear-gradient(
+    to right,
+    transparent 0px,
+    #000 10px,
+    #000 calc(100% - 20px),
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0px,
+    #000 10px,
+    #000 calc(100% - 20px),
+    transparent 100%
+  );
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.text-balance-ko {
+  text-wrap: balance;
+  word-break: keep-all;
+}
+
+.text-pretty-ko {
+  text-wrap: pretty;
+  word-break: keep-all;
+}
+
+/* Base UI Popup / Backdrop 네이티브 @starting-style 부드러운 진입·퇴장 */
+.ui-backdrop {
+  transition: opacity 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.ui-backdrop[data-starting-style],
+.ui-backdrop[data-ending-style] {
+  opacity: 0;
+}
+
+.ui-popup-scale {
+  transition:
+    opacity 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.ui-popup-scale[data-starting-style],
+.ui-popup-scale[data-ending-style] {
+  opacity: 0;
+  transform: scale(0.96) translateY(4px);
+}
+
+.ui-sheet-right {
+  transition:
+    opacity 220ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 240ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.ui-sheet-right[data-starting-style],
+.ui-sheet-right[data-ending-style] {
+  opacity: 0;
+  transform: translateX(28px);
+}
+
+@media (max-width: 768px) {
+  .ui-sheet-right[data-starting-style],
+  .ui-sheet-right[data-ending-style] {
+    transform: translateY(28px);
+  }
+}
+
+.ui-accordion-panel {
+  overflow: hidden;
+  transition: height 200ms cubic-bezier(0.16, 1, 0.3, 1), opacity 180ms ease;
+  height: var(--accordion-panel-height, auto);
+}
+.ui-accordion-panel[data-starting-style],
+.ui-accordion-panel[data-ending-style] {
+  height: 0;
+  opacity: 0;
+}
+
+/* Shimmer Skeleton */
+@keyframes ke-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.ke-skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--bg-subtle) 25%,
+    color-mix(in oklch, var(--bg-subtle) 55%, var(--bg-surface)) 50%,
+    var(--bg-subtle) 75%
+  );
+  background-size: 200% 100%;
+  animation: ke-shimmer 1.5s ease-in-out infinite;
+}
+
+/* View Transition 테마·뷰 전환 */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 180ms;
+  animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Reduced Motion 접근성 가드레일 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

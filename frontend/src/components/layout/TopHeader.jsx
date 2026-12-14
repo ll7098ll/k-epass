@@ -1,105 +1,240 @@
-import React from 'react';
-import { 
-  Search, 
-  X, 
-  RefreshCw, 
-  Sparkles, 
-  Compass, 
-  Sun, 
-  Moon
-} from 'lucide-react';
+import React, { useState } from 'react';
+import { Search, X, Sun, Moon, List, Compass, FileText, Radio } from 'lucide-react';
+import BrandLogo from '../brand/BrandLogo';
+import { AppTooltip } from '../ui/Tooltip';
+import { Button } from '../ui/Button';
+import { cn } from '../../lib/cn';
+
+const NAV_ITEMS = [
+  { id: 'feed', label: '정책 목록', icon: List },
+  { id: 'trends', label: '동향', icon: Compass },
+  { id: 'reports', label: '보고서', icon: FileText },
+];
 
 export default function TopHeader({
+  activeView,
+  setActiveView,
   onLogoClick,
   searchQuery,
   setSearchQuery,
-  onCollect,
+  onOpenCommand,
   isCollecting,
-  onGenerateReport,
-  isGenerating,
   theme,
   toggleTheme,
-  totalChannels = 28
+  autoCollectEnabled = true,
+  liveSavedCount = 0,
+  onOpenCollect,
+  isMobile = false,
 }) {
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+
+  const handleSearchChange = (val) => {
+    setSearchQuery(val);
+    if (val.trim() && activeView === 'reports') {
+      setActiveView('feed');
+    }
+  };
+
   return (
-    <header className="top-gnb">
-      <div className="top-gnb-inner">
-        {/* 1. 브랜드 로고: 에듀레이더 (EduRadar) */}
-        <div className="gnb-brand" onClick={onLogoClick} title="에듀레이더 홈으로">
-          <div className="brand-logo-symbol">
-            <Compass size={20} />
-          </div>
-          <div className="brand-text-wrap">
-            <div className="brand-name">
-              에듀레이더
+    <>
+      <header
+        className={cn(
+          'top-header fixed inset-x-0 top-0 z-[100] h-[var(--header-height)]',
+          'bg-[var(--bg-glass)] backdrop-blur-xl backdrop-saturate-150',
+          'border-b border-[var(--border-default)]'
+        )}
+      >
+        <div className="mx-auto flex h-full w-full max-w-[var(--container-max-width)] items-center justify-between gap-3 px-4 sm:px-6">
+          {/* 1. 통합 브랜드 CI: K-Beacon Prism + K-EPASS | 교육정책 */}
+          <button
+            type="button"
+            onClick={onLogoClick}
+            title="정책 목록 처음으로"
+            className="group inline-flex shrink-0 items-center rounded-[10px] py-1 pr-1.5 transition-opacity hover:opacity-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
+          >
+            <BrandLogo compact={isMobile} size={isMobile ? 28 : 30} isLive={isCollecting} />
+          </button>
+
+          {/* 2. 중앙 3탭 세그먼트 캡슐 내비게이션 (슬라이딩 필 애니메이션) */}
+          <nav
+            aria-label="주요 메뉴"
+            className="hidden md:flex items-center gap-0.5 rounded-[11px] border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/85 p-1"
+          >
+            {NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeView === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveView(item.id)}
+                  aria-current={isActive ? 'page' : undefined}
+                  className={cn(
+                    'relative inline-flex h-8 items-center gap-1.5 rounded-[8px] px-3.5 text-[13px] font-medium transition-all duration-180 whitespace-nowrap',
+                    isActive
+                      ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] font-semibold border border-[var(--border-default)] shadow-[var(--shadow-xs)]'
+                      : 'border border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  )}
+                >
+                  <Icon
+                    size={14}
+                    strokeWidth={isActive ? 2.2 : 1.8}
+                    className={cn('relative z-10', isActive && 'text-[var(--accent)]')}
+                  />
+                  <span className="relative z-10">{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* 3. 우측 유틸리티: 인라인 검색 + ⌘K 트리거 · 실시간 수집 · 테마 전환 */}
+          <div className="flex shrink-0 items-center gap-2">
+            {/* 데스크톱 검색창 + ⌘K */}
+            <div
+              className={cn(
+                'hidden md:flex items-center gap-2 h-9 w-[228px] lg:w-[258px] rounded-[10px] px-2.5',
+                'border border-[var(--border-default)] bg-[var(--bg-input)]',
+                'transition-[width,border-color,background-color,box-shadow] duration-180',
+                'focus-within:w-[292px] focus-within:bg-[var(--bg-surface)] focus-within:border-[var(--accent)] focus-within:ring-3 focus-within:ring-[var(--accent-ring)]'
+              )}
+            >
+              <Search size={14} className="shrink-0 text-[var(--text-muted)]" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => handleSearchChange(e.target.value)}
+                placeholder="정책·기관·키워드 검색"
+                aria-label="정책 검색"
+                className="w-full min-w-0 bg-transparent text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
+              />
+              {searchQuery ? (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="검색어 지우기"
+                  className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                >
+                  <X size={12} />
+                </button>
+              ) : (
+                <AppTooltip content="빠른 명령 · 검색 열기" shortcut="⌘K">
+                  <button
+                    type="button"
+                    onClick={onOpenCommand}
+                    className="inline-flex shrink-0 items-center rounded-[5px] border border-[var(--border-default)] bg-[var(--bg-surface)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                  >
+                    ⌘K
+                  </button>
+                </AppTooltip>
+              )}
             </div>
-            <span className="brand-sub">대한민국 교육정책 실시간 레이더</span>
+
+            {/* 모바일 검색 토글 */}
+            {isMobile && (
+              <Button
+                variant="secondary"
+                size="icon"
+                onClick={() => setMobileSearchOpen((v) => !v)}
+                aria-label="검색"
+              >
+                {mobileSearchOpen ? <X size={16} /> : <Search size={16} />}
+              </Button>
+            )}
+
+            {/* 실시간 수집 상태 & 제어 센터 버튼 */}
+            <AppTooltip content="28개 채널 자료 수집 및 자동 주기 설정">
+              <button
+                type="button"
+                onClick={onOpenCollect}
+                className={cn(
+                  'inline-flex h-9 items-center gap-2 rounded-[10px] px-3 text-[12.5px] font-semibold transition-all whitespace-nowrap',
+                  'border shadow-[var(--shadow-xs)]',
+                  isCollecting
+                    ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                    : 'border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                )}
+              >
+                <span className="relative flex h-2 w-2 shrink-0">
+                  {(isCollecting || autoCollectEnabled) && (
+                    <span
+                      className={cn(
+                        'absolute inline-flex h-full w-full rounded-full opacity-75',
+                        isCollecting
+                          ? 'animate-ping bg-[var(--accent)]'
+                          : 'bg-[var(--signal)]'
+                      )}
+                    />
+                  )}
+                  <span
+                    className={cn(
+                      'relative inline-flex h-2 w-2 rounded-full',
+                      isCollecting
+                        ? 'bg-[var(--accent)]'
+                        : autoCollectEnabled
+                          ? 'bg-[var(--signal)]'
+                          : 'bg-[var(--text-dim)]'
+                    )}
+                  />
+                </span>
+                <span className="tabular-nums">
+                  {isCollecting
+                    ? `수집 중${liveSavedCount > 0 ? ` +${liveSavedCount}` : ''}`
+                    : liveSavedCount > 0
+                      ? `수집 +${liveSavedCount}`
+                      : '수집'}
+                </span>
+                {isCollecting && <Radio size={12.5} className="animate-pulse shrink-0" />}
+              </button>
+            </AppTooltip>
+
+            {/* 라이트 / 다크 테마 토글 */}
+            <AppTooltip content={theme === 'dark' ? '밝은 화면으로 전환' : '어두운 화면으로 전환'}>
+              <Button
+                variant="secondary"
+                size="icon"
+                onClick={toggleTheme}
+                aria-label="화면 테마 전환"
+              >
+                {theme === 'dark' ? (
+                  <Sun size={15.5} className="text-[var(--status-warm)]" />
+                ) : (
+                  <Moon size={15.5} />
+                )}
+              </Button>
+            </AppTooltip>
           </div>
         </div>
+      </header>
 
-        {/* 2. 중앙 통합 검색창 */}
-        <div className="gnb-search-wrap">
-          <div className="gnb-search-box">
-            <Search size={15} className="gnb-search-icon" />
+      {/* 모바일 슬라이드 검색 드로어 */}
+      {isMobile && mobileSearchOpen && (
+        <div className="fixed inset-x-0 top-[var(--header-height)] z-[99] flex items-center gap-2 border-b border-[var(--border-default)] bg-[var(--bg-glass)] px-3.5 py-2.5 backdrop-blur-xl shadow-[var(--shadow-sm)]">
+          <div className="flex flex-1 items-center gap-2 h-9 rounded-[10px] border border-[var(--accent)] bg-[var(--bg-surface)] px-3 ring-2 ring-[var(--accent-ring)]">
+            <Search size={14} className="shrink-0 text-[var(--accent)]" />
             <input
               type="text"
-              className="gnb-search-input"
-              placeholder="교육정책 검색 (늘봄학교, AI교과서, 무전공, 고교학점제...)"
+              autoFocus
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => handleSearchChange(e.target.value)}
+              placeholder="정책·기관·키워드 검색"
+              className="w-full min-w-0 bg-transparent text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
             />
             {searchQuery && (
-              <button 
-                type="button" 
-                className="gnb-search-clear" 
+              <button
+                type="button"
                 onClick={() => setSearchQuery('')}
-                title="검색어 지우기"
+                aria-label="검색어 지우기"
+                className="text-[var(--text-muted)]"
               >
                 <X size={13} />
               </button>
             )}
           </div>
+          <Button variant="secondary" size="sm" onClick={() => setMobileSearchOpen(false)}>
+            닫기
+          </Button>
         </div>
-
-        {/* 3. 우측 실시간 수집, AI 리포트 생성 및 테마 토글 */}
-        <div className="gnb-actions">
-          <div className="live-channel-pill" title="교육부, 전국 16개 시도교육청, 해외 11개국 실시간 연동">
-            <span className="pulse-dot"></span>
-            <span>{totalChannels}개 기관 LIVE</span>
-          </div>
-
-          <button
-            className="btn-gnb-action collect"
-            onClick={onCollect}
-            disabled={isCollecting || isGenerating}
-            title="교육부 및 16개 시도교육청 공식 보도자료 실시간 수집"
-          >
-            <RefreshCw size={13} className={isCollecting ? 'icon-spin' : ''} />
-            <span>{isCollecting ? '수집 중...' : '실시간 수집'}</span>
-          </button>
-
-          <button
-            className="btn-gnb-action report"
-            onClick={onGenerateReport}
-            disabled={isCollecting || isGenerating}
-            title="최신 수집 정책을 종합하여 AI 심층 리포트 생성"
-          >
-            <Sparkles size={13} className={isGenerating ? 'icon-spin' : ''} />
-            <span>{isGenerating ? '집필 중...' : 'AI 리포트'}</span>
-          </button>
-
-          {/* 테마 스위처 (라이트 / 다크) */}
-          <button
-            className="btn-refresh-feed"
-            onClick={toggleTheme}
-            title={`테마 변경 (현재: ${theme === 'dark' ? '다크 모드' : '라이트 모드'})`}
-            aria-label="테마 전환"
-            style={{ width: '34px', height: '34px' }}
-          >
-            {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
-          </button>
-        </div>
-      </div>
-    </header>
+      )}
+    </>
   );
 }

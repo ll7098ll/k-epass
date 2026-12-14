@@ -1,16 +1,60 @@
-import React, { useState } from 'react';
-import { 
-  Paperclip, 
-  ExternalLink, 
-  Bookmark, 
-  Languages, 
-  ChevronDown, 
-  ChevronUp, 
-  Download,
-  RotateCw,
-  Target,
-  FileCheck
-} from 'lucide-react';
+import React from 'react';
+import { Paperclip, Bookmark, Globe2, Building2, Sparkles } from 'lucide-react';
+import { Badge, CategoryBadge } from '../ui/Badge';
+import { AppTooltip } from '../ui/Tooltip';
+import {
+  DOC_TYPE_LABEL,
+  getCategoryLabel,
+  getCategoryColorVar,
+} from '../../constants/categories';
+import { cn } from '../../lib/cn';
+
+function stripBoilerplatePreview(text, title) {
+  if (!text) return '';
+  let cleaned = text
+    .replace(/직장어린이집\s*설치의무\s*미이행\s*사업장\s*명단공표/g, '')
+    .replace(/위반사실의\s*공표\(영유아보육법\s*제?\d+조의?\d*\)/g, '')
+    .replace(/\[[^\]]*보도자료[^\]]*\]/g, '')
+    .replace(/관내\s*학생\s*및\s*학부모,\s*교원을\s*대상으로\s*지원을\s*강화합니다\.?/g, '')
+    .replace(/관련\s*주요\s*추진\s*세부\s*내용입니다\.?/g, '')
+    .replace(
+      /[^\n.]{0,45}공식\s*(?:웹사이트|홈페이지|홍보관|보도자료실)[^\n.]*(?:열람하실|확인하실|제공합니다|게시물입니다|보도자료입니다|공문서입니다)[^\n.]*\.?/g,
+      ''
+    )
+    .replace(/\(본문\s*미수집[^)]*\)/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (title && cleaned.startsWith(title.trim())) {
+    cleaned = cleaned.slice(title.trim().length).trim();
+  }
+  return cleaned;
+}
+
+function formatDate(dateStr) {
+  if (!dateStr) return '';
+  const now = new Date();
+  const published = new Date(dateStr);
+  const diffSec = Math.floor((now - published) / 1000);
+  if (diffSec < 60 && diffSec >= 0) return '방금 전';
+  if (diffSec < 3600 && diffSec >= 0) return `${Math.floor(diffSec / 60)}분 전`;
+  if (diffSec < 86400 && diffSec >= 0) return `${Math.floor(diffSec / 3600)}시간 전`;
+  return published.toLocaleDateString('ko-KR', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
+}
+
+function detectFileExt(name, url) {
+  const target = `${name || ''} ${url || ''}`.toLowerCase();
+  if (target.includes('.hwpx')) return 'HWPX';
+  if (target.includes('.hwp')) return 'HWP';
+  if (target.includes('.pdf')) return 'PDF';
+  if (target.includes('.xlsx') || target.includes('.xls')) return 'XLS';
+  if (target.includes('.zip')) return 'ZIP';
+  return '첨부';
+}
 
 export default function PolicyCard({
   doc,
@@ -18,351 +62,176 @@ export default function PolicyCard({
   onToggleBookmark,
   onOpenDetail,
   onSearchKeyword,
-  onReanalyzePolicy
 }) {
-  const [showTranslated, setShowTranslated] = useState(false);
-  const [expandSummary, setExpandSummary] = useState(false);
-  const [isReanalyzing, setIsReanalyzing] = useState(false);
+  const displayTitle = doc.translated_title || doc.title;
+  const rawBody = doc.translated_content || doc.content;
+  const previewText = stripBoilerplatePreview(rawBody, displayTitle);
 
-  const isForeign = doc.lang && doc.lang !== 'ko';
-  const hasTranslation = Boolean(doc.translated_title || doc.translated_content);
-  const isAiAnalyzed = doc.analysis_source === 'llm';
-
-  // 기관별 티커 스타일 클래스 분기
-  const getTickerClass = (source) => {
-    if (!source) return 'local';
-    if (source.includes('교육부')) return 'moe';
-    if (source.includes('서울')) return 'seoul';
-    if (source.includes('UK') || source.includes('DfE') || source.includes('US') || source.includes('OECD') || source.includes('UNESCO') || source.includes('호주') || source.includes('일본')) {
-      return 'global';
-    }
-    return 'local';
-  };
-
-  // 상대 시간 계산
-  const getRelativeTime = (dateStr) => {
-    if (!dateStr) return '';
-    const now = new Date();
-    const published = new Date(dateStr);
-    const diffSec = Math.floor((now - published) / 1000);
-
-    if (diffSec < 60) return '방금 전';
-    if (diffSec < 3600) return `${Math.floor(diffSec / 60)}분 전`;
-    if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}시간 전`;
-    if (diffSec < 86400 * 3) return `${Math.floor(diffSec / 86400)}일 전`;
-
-    return published.toLocaleDateString('ko-KR', {
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit'
-    });
-  };
-
-  const currentTitle = isForeign && showTranslated && doc.translated_title
-    ? doc.translated_title
-    : doc.title;
-
-  const currentContent = isForeign && showTranslated && doc.translated_content
-    ? doc.translated_content
-    : doc.content;
-
-  const summaryLines = doc.summary_3lines 
-    ? doc.summary_3lines.split('\n').filter(line => line.trim() !== '')
+  const keywords = doc.keywords
+    ? doc.keywords
+        .split(',')
+        .map((k) => k.trim().replace(/^#/, ''))
+        .filter((k) => k && k.length >= 2)
+        .slice(0, 4)
     : [];
 
-  const handleReanalyze = async (e) => {
-    e.stopPropagation();
-    if (isReanalyzing || !onReanalyzePolicy) return;
-    setIsReanalyzing(true);
-    try {
-      await onReanalyzePolicy(doc.id);
-      setExpandSummary(true);
-    } finally {
-      setIsReanalyzing(false);
-    }
-  };
+  const isMinistry = Boolean(doc.source_name && doc.source_name.includes('교육부'));
+  const isHighImpact = doc.impact_level === 'HIGH';
+  const isGlobal =
+    Boolean(doc.lang && doc.lang !== 'ko') ||
+    (doc.region || '').startsWith('해외') ||
+    (doc.region || '').startsWith('국제기구');
+
+  const accentStripeColor = isHighImpact
+    ? 'var(--status-alert)'
+    : isMinistry
+      ? 'var(--accent)'
+      : isGlobal
+        ? 'var(--cat-global)'
+        : 'transparent';
 
   return (
-    <article className="policy-card">
-      {/* 1. 상단 기관 및 메타데이터 행 */}
-      <div className="card-ticker-row">
-        <div className="ticker-badges-wrap">
-          {/* 기관 티커 칩 */}
-          <span className={`ticker-badge ${getTickerClass(doc.source_name)}`}>
-            {doc.source_name}
-          </span>
-
-          {/* 정책 중요도 배지 (상 / 중 / 일반) */}
-          {doc.impact_level === 'HIGH' ? (
-            <span style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '3px',
-              padding: '2px 7px',
-              borderRadius: '4px',
-              fontSize: '11px',
-              fontWeight: 700,
-              backgroundColor: '#fee2e2',
-              color: '#b91c1c',
-              border: '1px solid #fecaca'
-            }}>
-              <span>중요도: 상 (중점과제)</span>
-            </span>
-          ) : doc.impact_level === 'LOW' ? (
-            <span style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              padding: '2px 7px',
-              borderRadius: '4px',
-              fontSize: '11px',
-              fontWeight: 500,
-              backgroundColor: 'var(--save-bg-subtle)',
-              color: 'var(--save-text-muted)',
-              border: '1px solid var(--save-border)'
-            }}>
-              <span>중요도: 일반</span>
-            </span>
-          ) : (
-            <span style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              padding: '2px 7px',
-              borderRadius: '4px',
-              fontSize: '11px',
-              fontWeight: 600,
-              backgroundColor: 'var(--save-primary-blue-soft)',
-              color: 'var(--save-primary-blue)',
-              border: '1px solid rgba(29, 78, 216, 0.2)'
-            }}>
-              <span>중요도: 중 (일반과제)</span>
-            </span>
-          )}
-
-          {/* 분석 출처 배지 (AI 분석 vs 규칙 분류) */}
-          <span
-            title={isAiAnalyzed ? 'Gemini AI가 원문을 분석했습니다.' : 'AI 미분석: 키워드 규칙으로 분류하고 원문 문장을 발췌했습니다.'}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              padding: '2px 7px',
-              borderRadius: '4px',
-              fontSize: '11px',
-              fontWeight: 600,
-              backgroundColor: isAiAnalyzed ? '#eef2ff' : 'var(--save-bg-subtle)',
-              color: isAiAnalyzed ? '#4338ca' : 'var(--save-text-muted)',
-              border: isAiAnalyzed ? '1px solid #c7d2fe' : '1px dashed var(--save-border)'
-            }}
-          >
-            {isAiAnalyzed ? 'AI 분석' : '규칙 분류'}
-          </span>
-
-          {/* 시연 샘플 데이터 배지 */}
-          {doc.is_sample && (
-            <span
-              title="mock_mode로 생성된 시연용 샘플 문서입니다."
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                padding: '2px 7px',
-                borderRadius: '4px',
-                fontSize: '11px',
-                fontWeight: 700,
-                backgroundColor: '#fef3c7',
-                color: '#92400e',
-                border: '1px solid #fcd34d'
-              }}
-            >
-              시연 샘플
-            </span>
-          )}
-
-          {/* 학교급 배지 */}
-          {doc.school_level && doc.school_level !== '전체' && (
-            <span className="ticker-meta-pill">
-              {doc.school_level}
-            </span>
-          )}
-
-          {/* 부서 메타 */}
-          {doc.department && (
-            <span className="ticker-meta-pill">
-              {doc.department}
-            </span>
-          )}
-
-          {/* 카테고리 태그 */}
-          {doc.category && (
-            <span className="ticker-meta-pill">
-              {doc.category}
-            </span>
-          )}
-
-          {/* 핵심 수혜 타깃 태그 */}
-          {doc.target_audience && doc.target_audience !== '전체' && (
-            <span className="ticker-meta-pill" style={{ color: 'var(--save-text-secondary)', display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
-              <Target size={10} />
-              <span>{doc.target_audience}</span>
-            </span>
-          )}
-        </div>
-
-        {/* 우측 시각 & 북마크 액션 */}
-        <div className="card-time-actions">
-          <span>{getRelativeTime(doc.published_at)}</span>
-          <button
-            className={`btn-bookmark ${isBookmarked ? 'bookmarked' : ''}`}
-            onClick={(e) => {
-              e.stopPropagation();
-              onToggleBookmark(doc);
-            }}
-            title={isBookmarked ? '스크랩 취소' : '관심 정책 스크랩'}
-            aria-label="북마크 토글"
-          >
-            <Bookmark size={15} fill={isBookmarked ? 'currentColor' : 'none'} />
-          </button>
-        </div>
-      </div>
-
-      {/* 2. 정책 제목 (SaveTicker Headlines) */}
-      <h3 className="card-title-link" onClick={() => onOpenDetail(doc)}>
-        <span>{currentTitle}</span>
-        <ExternalLink size={14} className="title-ext-icon" />
-      </h3>
-
-      {/* 3. 주요 정책 요약 (AI 분석 또는 원문 발췌) */}
-      <div className="card-ai-summary-box">
-        <div
-          className="ai-summary-header"
-          onClick={() => summaryLines.length > 0 && setExpandSummary(!expandSummary)}
-          style={{ cursor: summaryLines.length > 0 ? 'pointer' : 'default' }}
-        >
-          <div className="ai-summary-label">
-            <FileCheck size={13} style={{ color: isAiAnalyzed ? 'var(--save-primary-blue)' : 'var(--save-text-muted)' }} />
-            <span>
-              {summaryLines.length > 0 ? (
-                <>
-                  {isAiAnalyzed ? 'AI 심층 요약' : '원문 발췌 (AI 미분석)'}{' '}
-                  {expandSummary ? `(전체 ${summaryLines.length}개 항목)` : `(${summaryLines[0].substring(0, 36)}...)`}
-                </>
-              ) : (
-                'AI 요약 미생성 (우측 버튼으로 심층 분석 가능)'
-              )}
-            </span>
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-            {/* 요약 재분석 버튼 */}
-            <button
-              type="button"
-              className="btn-report-util"
-              onClick={handleReanalyze}
-              disabled={isReanalyzing}
-              title="최신 분석 모델로 요약 재분석"
-              style={{ height: '22px', padding: '0 6px', fontSize: '11px', border: 'none', background: 'transparent' }}
-            >
-              <RotateCw size={11} className={isReanalyzing ? 'icon-spin' : ''} />
-              <span>{isReanalyzing ? '분석 중...' : isAiAnalyzed ? '요약 재분석' : 'AI 분석 실행'}</span>
-            </button>
-
-            {summaryLines.length > 0 && (
-              <button className="ai-summary-toggle">
-                {expandSummary ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-              </button>
-            )}
-          </div>
-        </div>
-
-        {expandSummary && summaryLines.length > 0 && (
-          <div className="ai-summary-lines" style={{ display: 'flex', flexDirection: 'column', gap: '6px', paddingTop: '4px' }}>
-            {summaryLines.map((line, idx) => {
-              const clean = line.trim();
-              let badgeColor = 'var(--save-primary-blue)';
-              if (clean.includes('추진 배경')) badgeColor = '#4338ca';
-              else if (clean.includes('주요 내용') || clean.includes('핵심 지원')) badgeColor = '#047857';
-              else if (clean.includes('시행 일정')) badgeColor = '#b45309';
-              else if (clean.includes('기대 효과') || clean.includes('파급 효과')) badgeColor = '#b91c1c';
-              else if (clean.includes('원문 발췌')) badgeColor = 'var(--save-text-muted)';
-
-              return (
-                <p key={idx} className="ai-summary-line" style={{ lineHeight: 1.5, margin: 0 }}>
-                  <strong style={{ color: badgeColor, marginRight: '4px' }}>
-                    {clean.match(/^\[.*?\]|^\d+\.\s*\[.*?\]/) ? clean.match(/^\[.*?\]|^\d+\.\s*\[.*?\]/)[0] : '•'}
-                  </strong>
-                  <span>
-                    {clean.replace(/^\[.*?\]\s*|^\d+\.\s*\[.*?\]\s*|^[-*•\d.]\s*/, '')}
-                  </span>
-                </p>
-              );
-            })}
-          </div>
-        )}
-      </div>
-
-      {/* 4. 본문 미리보기 */}
-      <p className="card-content-preview">
-        {currentContent}
-      </p>
-
-      {/* 5. 공식 첨부파일 칩 (교육부 HWPX/PDF) */}
-      {doc.attachment_url && (
-        <div>
-          <a
-            href={doc.attachment_url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="card-attach-pill"
-            title="공식 첨부파일 직접 다운로드"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <Paperclip size={12} />
-            <span>공문 첨부: {doc.attachment_name || '보도자료 원문 파일'}</span>
-            <Download size={11} style={{ marginLeft: '2px' }} />
-          </a>
-        </div>
+    <article
+      onClick={() => onOpenDetail(doc)}
+      className={cn(
+        '@container group relative overflow-hidden rounded-[14px] cursor-pointer',
+        'border border-[var(--border-default)] bg-[var(--bg-surface)]',
+        'px-4 py-4 sm:px-5.5 sm:py-4.5',
+        'shadow-[var(--shadow-xs)] [box-shadow:var(--surface-highlight),var(--shadow-xs)]',
+        'transition-[border-color,box-shadow,transform,background-color] duration-180',
+        'hover:-translate-y-[1px] hover:border-[var(--border-strong)] hover:shadow-[var(--shadow-sm)]'
+      )}
+    >
+      {/* 좌측 시맨틱 액센트 스트라이프 (주요정책 / 교육부 / 해외) */}
+      {accentStripeColor !== 'transparent' && (
+        <span
+          aria-hidden="true"
+          className="absolute inset-y-3 left-0 w-[3px] rounded-r-full opacity-85 transition-opacity group-hover:opacity-100"
+          style={{ backgroundColor: accentStripeColor }}
+        />
       )}
 
-      {/* 6. 푸터: 키워드 해시태그 & 번역 스위치 */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: '2px', flexWrap: 'wrap', gap: '8px' }}>
-        {/* 키워드 태그 */}
-        <div className="card-keywords-wrap">
-          {doc.keywords && doc.keywords.split(',').map((kw, idx) => {
-            const cleanKw = kw.trim().replace(/^#/, '');
-            if (!cleanKw) return null;
-            return (
-              <span
-                key={idx}
-                className="card-keyword-chip"
-                onClick={() => onSearchKeyword(cleanKw)}
-                title={`'${cleanKw}' 키워드 검색`}
+      <div className="flex flex-col gap-2.5">
+        {/* 1. 상단 시맨틱 배지 + 날짜 + 북마크 */}
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {/* 발행기관 배지 */}
+            <Badge variant={isMinistry ? 'accent' : isGlobal ? 'signal' : 'neutral'} size="sm">
+              {isGlobal ? (
+                <Globe2 size={11} className="shrink-0" />
+              ) : isMinistry ? (
+                <Building2 size={11} className="shrink-0" />
+              ) : null}
+              <span>{doc.source_name}</span>
+            </Badge>
+
+            {/* 12대 교육정책 분야 OKLCH 컬러 배지 */}
+            {doc.category && (
+              <CategoryBadge
+                label={getCategoryLabel(doc.category)}
+                colorVar={getCategoryColorVar(doc.category)}
+              />
+            )}
+
+            {/* 문서 유형 */}
+            <Badge variant="outline" size="sm" className="font-medium">
+              {DOC_TYPE_LABEL[doc.doc_type || 'press'] || '보도자료'}
+            </Badge>
+
+            {/* 주요 정책(HIGH) 강조 배지 */}
+            {isHighImpact && (
+              <Badge variant="alert" size="sm">
+                <Sparkles size={10.5} className="shrink-0" />
+                <span>주요 정책</span>
+              </Badge>
+            )}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5 text-[12px] text-[var(--text-muted)] tabular-nums">
+            <span>{formatDate(doc.published_at)}</span>
+            <AppTooltip content={isBookmarked ? '저장 해제' : '자료 저장'}>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleBookmark(doc);
+                }}
+                aria-label={isBookmarked ? '저장 해제' : '자료 저장'}
+                className={cn(
+                  'inline-flex h-7 w-7 items-center justify-center rounded-[8px] transition-all active:scale-90',
+                  isBookmarked
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                    : 'text-[var(--text-dim)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]'
+                )}
               >
-                #{cleanKw}
-              </span>
-            );
-          })}
+                <Bookmark size={14.5} fill={isBookmarked ? 'currentColor' : 'none'} />
+              </button>
+            </AppTooltip>
+          </div>
         </div>
 
-        {/* 해외 문서 번역 토글 (실제 번역본이 있을 때만 토글, 없으면 미번역 표시) */}
-        {isForeign && (
-          hasTranslation ? (
-            <button
-              className={`btn-lang-toggle ${showTranslated ? 'active' : ''}`}
-              onClick={(e) => {
-                e.stopPropagation();
-                setShowTranslated(!showTranslated);
-              }}
-            >
-              <Languages size={12} />
-              <span>{showTranslated ? '원문(EN) 보기' : '국문 번역본'}</span>
-            </button>
-          ) : (
-            <span
-              className="ticker-meta-pill"
-              title="AI 번역이 수행되지 않아 영문 원문을 그대로 표시합니다."
-              style={{ color: 'var(--save-text-muted)', fontSize: '11px' }}
-            >
-              미번역(원문)
-            </span>
-          )
+        {/* 2. 제목 */}
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpenDetail(doc);
+          }}
+          className="text-left text-[16px] sm:text-[16.5px] font-bold leading-[1.46] tracking-[-0.02em] text-[var(--text-primary)] text-balance-ko transition-colors group-hover:text-[var(--accent)]"
+        >
+          {displayTitle}
+        </button>
+
+        {/* 3. 본문 요약 미리보기 */}
+        {previewText.length > 24 && (
+          <p className="line-clamp-2 text-[13.5px] leading-[1.64] text-[var(--text-secondary)] text-pretty-ko">
+            {previewText}
+          </p>
+        )}
+
+        {/* 4. 하단 키워드 칩 & 첨부파일 확장자 배지 */}
+        {(keywords.length > 0 || doc.attachment_url) && (
+          <div className="mt-0.5 flex flex-wrap items-center justify-between gap-2 pt-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {keywords.map((kw) => (
+                <button
+                  key={kw}
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (onSearchKeyword) onSearchKeyword(kw);
+                  }}
+                  className={cn(
+                    'rounded-[7px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-0.5',
+                    'text-[11.5px] font-medium text-[var(--text-secondary)] transition-colors',
+                    'hover:border-[var(--accent-border)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)]'
+                  )}
+                >
+                  #{kw}
+                </button>
+              ))}
+            </div>
+
+            {doc.attachment_url && (
+              <a
+                href={doc.attachment_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={(e) => e.stopPropagation()}
+                title={doc.attachment_name || '첨부파일 다운로드'}
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-[7px] border border-[var(--border-default)] bg-[var(--bg-subtle)]/70 px-2 py-0.5',
+                  'text-[11.5px] font-semibold text-[var(--text-secondary)] transition-colors',
+                  'hover:border-[var(--accent-border)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)]'
+                )}
+              >
+                <Paperclip size={11.5} />
+                <span className="font-mono text-[10.5px]">
+                  {detectFileExt(doc.attachment_name, doc.attachment_url)}
+                </span>
+              </a>
+            )}
+          </div>
         )}
       </div>
     </article>

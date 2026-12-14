@@ -1,18 +1,37 @@
-from sqlalchemy import create_engine, Column, Integer, String, Text, DateTime, Boolean
+from sqlalchemy import create_engine, Column, Integer, String, Text, DateTime, Boolean, event
 from sqlalchemy.orm import declarative_base, sessionmaker
 import datetime
 import os
+import sys
 
 
 def utc_now() -> datetime.datetime:
     """SQLite 호환 UTC 기준 현재 시각 (deprecated utcnow 대체)"""
     return datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
 
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if getattr(sys, "frozen", False):
+    # 실행파일(.exe)로 패키징된 경우: DB를 exe 옆에 저장해 데이터가 유지되도록 함
+    BASE_DIR = os.path.dirname(os.path.abspath(sys.executable))
+else:
+    BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DB_PATH = os.path.join(BASE_DIR, "education_policy.db")
 DATABASE_URL = f"sqlite:///{DB_PATH}"
 
-engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
+engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False, "timeout": 15})
+
+
+@event.listens_for(engine, "connect")
+def _set_sqlite_pragma(dbapi_connection, connection_record):
+    """동시 읽기/쓰기(백그라운드 오토세이브 + 프론트엔드 조회) 경합 방지용 SQLite WAL 설정"""
+    cursor = dbapi_connection.cursor()
+    try:
+        cursor.execute("PRAGMA journal_mode=WAL;")
+        cursor.execute("PRAGMA synchronous=NORMAL;")
+        cursor.execute("PRAGMA busy_timeout=5000;")
+    finally:
+        cursor.close()
+
+
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 
@@ -44,6 +63,7 @@ class PolicyDocument(Base):
     target_audience = Column(String(200), nullable=True)   # 초등교원, 학부모, 학생 등
     analysis_source = Column(String(20), default="rule", index=True)  # llm | rule (AI 분석 여부 구분)
     is_sample = Column(Boolean, default=False)             # mock_mode 시연 데이터 여부
+    doc_type = Column(String(40), default="press", index=True)  # press | research | media | legislation | academic
     
     created_at = Column(DateTime, default=utc_now)
 
@@ -56,6 +76,36 @@ class PolicyReport(Base):
     content = Column(Text, nullable=False)  # Markdown 형식
     report_source = Column(String(20), default="rule")  # llm | rule
     created_at = Column(DateTime, default=utc_now)
+
+
+ALL_SOURCE_GROUPS = ("press", "research", "media", "legislation", "academic")
+
+
+class AutoCollectConfig(Base):
+    """실시간 자동수집(오토세이브) 설정 영속화 테이블 (단일 행 id=1)"""
+    __tablename__ = "auto_collect_config"
+
+    id = Column(Integer, primary_key=True, default=1)
+    enabled = Column(Boolean, default=True, nullable=False)
+    interval_minutes = Column(Integer, default=20, nullable=False)
+    enabled_groups = Column(String(200), default=",".join(ALL_SOURCE_GROUPS), nullable=False)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
+
+class CollectionRun(Base):
+    """자동/수동 수집 실행 이력 테이블"""
+    __tablename__ = "collection_runs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    trigger = Column(String(20), default="auto", nullable=False)  # auto | manual
+    status = Column(String(20), default="running", nullable=False)  # running | success | error
+    started_at = Column(DateTime, default=utc_now, index=True)
+    finished_at = Column(DateTime, nullable=True)
+    added_count = Column(Integer, default=0)
+    scanned_sources = Column(Integer, default=0)
+    failed_count = Column(Integer, default=0)
+    failed_sources_json = Column(Text, default="[]")
+    error_message = Column(Text, nullable=True)
 
 def init_db():
     Base.metadata.create_all(bind=engine)
@@ -73,7 +123,8 @@ def init_db():
             "impact_level": "VARCHAR(20) DEFAULT 'MEDIUM'",
             "target_audience": "VARCHAR(200) DEFAULT '전체'",
             "analysis_source": "VARCHAR(20) DEFAULT 'rule'",
-            "is_sample": "BOOLEAN DEFAULT 0"
+            "is_sample": "BOOLEAN DEFAULT 0",
+            "doc_type": "VARCHAR(40) DEFAULT 'press'"
         }
         for col, col_type in new_columns.items():
             if col not in existing_cols:
@@ -98,10 +149,26 @@ def init_db():
             "CREATE INDEX IF NOT EXISTS ix_policy_documents_region ON policy_documents (region);",
             "CREATE INDEX IF NOT EXISTS ix_policy_documents_school_level ON policy_documents (school_level);",
             "CREATE INDEX IF NOT EXISTS ix_policy_documents_analysis_source ON policy_documents (analysis_source);",
+            "CREATE INDEX IF NOT EXISTS ix_policy_documents_doc_type ON policy_documents (doc_type);",
         ]
         for ddl in index_ddls:
             conn.execute(text(ddl))
         conn.commit()
+
+    # 기본 자동수집 설정 시드 (최초 1회)
+    db = SessionLocal()
+    try:
+        cfg = db.query(AutoCollectConfig).filter(AutoCollectConfig.id == 1).first()
+        if not cfg:
+            db.add(AutoCollectConfig(
+                id=1,
+                enabled=True,
+                interval_minutes=20,
+                enabled_groups=",".join(ALL_SOURCE_GROUPS),
+            ))
+            db.commit()
+    finally:
+        db.close()
 
 def get_db():
     db = SessionLocal()

@@ -7,7 +7,7 @@ from unittest.mock import patch
 # backend 디렉토리를 import 경로에 추가
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from scrapers.kr_scraper import KrMinistryOfficialScraper, KrLocalOfficeScraper
+from scrapers.kr_scraper import KrMinistryOfficialScraper
 from scrapers.kr_official_regional_scraper import KrOfficialRegionalScraper
 from scrapers.global_scraper import GlobalGovScraper, GLOBAL_SOURCES_REGISTRY
 from agents.classifier_agent import ClassifierAgent, SOURCE_RULE
@@ -40,9 +40,8 @@ class ScraperIntegrityTest(unittest.TestCase):
         self.assertTrue(all(item.get("is_sample") is True for item in items))
 
 
-class AgentHonestFallbackTest(unittest.TestCase):
-    @patch("agents.classifier_agent.resolve_api_key", return_value="")
-    def test_classifier_rule_fallback_never_fabricates(self, _mock_key):
+class RuleBasedAnalyzerTest(unittest.TestCase):
+    def test_classifier_rule_analysis_never_fabricates(self):
         agent = ClassifierAgent()
         res = agent.analyze_policy(
             "경기도교육청, 학교 급식 위생 점검 안내",
@@ -54,8 +53,7 @@ class AgentHonestFallbackTest(unittest.TestCase):
         self.assertNotIn("2026학년도 학사 일정", res["summary_3lines"])
         self.assertNotIn("체계적 대응 체계", res["summary_3lines"])
 
-    @patch("agents.classifier_agent.resolve_api_key", return_value="")
-    def test_classifier_word_boundary_prevents_false_positive(self, _mock_key):
+    def test_classifier_word_boundary_prevents_false_positive(self):
         agent = ClassifierAgent()
         # 'said'에 'ai'가 포함되어 있지만 AI/디지털 교육으로 오분류되면 안 됨
         self.assertNotEqual(agent._rule_based_category("Ministry said campus safety matters", "교육부"), "AI/디지털 교육")
@@ -64,8 +62,7 @@ class AgentHonestFallbackTest(unittest.TestCase):
         # 실제 단어 'AI'는 정상 분류
         self.assertEqual(agent._rule_based_category("New AI curriculum announced", "교육부"), "AI/디지털 교육")
 
-    @patch("agents.translate_agent.resolve_api_key", return_value="")
-    def test_translation_fallback_keeps_untranslated(self, _mock_key):
+    def test_translation_agent_keeps_original_and_extracts_country_tag(self):
         agent = TranslationAgent()
         res = agent.translate_and_extract(
             "UK DfE announces new school funding",
@@ -74,9 +71,9 @@ class AgentHonestFallbackTest(unittest.TestCase):
         self.assertIsNone(res["translated_title"])
         self.assertIsNone(res["translated_content"])
         self.assertEqual(res["translation_source"], SOURCE_NONE)
+        self.assertIn("영국", res["keywords"])
 
-    @patch("agents.report_agent.resolve_api_key", return_value="")
-    def test_report_fallback_is_factual_digest(self, _mock_key):
+    def test_report_generates_factual_digest(self):
         agent = ReportAgent()
         docs = [
             SimpleNamespace(
@@ -94,9 +91,9 @@ class AgentHonestFallbackTest(unittest.TestCase):
         ]
         md, src = agent.generate_report_with_source(docs, theme="기초학력")
         self.assertEqual(src, "rule")
-        self.assertIn("AI 미연결 기초 집계", md)
+        self.assertIn("교육정책 동향 보고서", md)
         self.assertIn("초등 기초학력 지원 계획", md)
-        self.assertNotIn("미국 연방교육부(ED) 데이터 거버넌스", md)
+        self.assertNotIn("Gemini", md)
 
 
 if __name__ == "__main__":

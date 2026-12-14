@@ -1,0 +1,101 @@
+/* ==========================================================================
+   K-EPASS · A4 정형 공문서 보고서 인쇄 규격 (print.css)
+   - 대시보드 UI 크롬 및 다크모드/글래스 효과와 100% 독립 격리
+   ========================================================================== */
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 18mm 15mm;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #17191c !important;
+    font-size: 10.5pt !important;
+    line-height: 1.65 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .top-header,
+  .bottom-mobile-nav,
+  .scroll-top-btn,
+  .reports-sidebar,
+  .report-canvas-toolbar,
+  .report-toc-bar,
+  .no-print,
+  [data-sonner-toaster] {
+    display: none !important;
+  }
+
+  .app-main {
+    margin-top: 0 !important;
+    padding: 0 !important;
+  }
+
+  .workspace-container {
+    padding: 0 !important;
+    max-width: 100% !important;
+    gap: 0 !important;
+  }
+
+  .reports-layout {
+    display: block !important;
+  }
+
+  .report-sheet {
+    border: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    border-radius: 0 !important;
+  }
+
+  .print-official-header {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    border-bottom: 1.8px solid #17191c !important;
+    padding-bottom: 10px !important;
+    margin-bottom: 18px !important;
+  }
+
+  .print-official-header .gov-title {
+    font-size: 14.5pt !important;
+    font-weight: 800 !important;
+    color: #17191c !important;
+  }
+
+  .print-official-header .gov-sub {
+    font-size: 9pt !important;
+    color: #4e535b !important;
+    margin-top: 2px !important;
+  }
+
+  .markdown-report-content,
+  .markdown-report-content h1,
+  .markdown-report-content h2,
+  .markdown-report-content h3,
+  .markdown-report-content p,
+  .markdown-report-content li,
+  .markdown-report-content td {
+    color: #17191c !important;
+  }
+
+  .markdown-report-content blockquote {
+    background: #f8f9fa !important;
+    border-left-color: #17191c !important;
+  }
+
+  .md-table th {
+    background: #f3f4f6 !important;
+    color: #17191c !important;
+  }
+
+  .md-table th,
+  .md-table td {
+    border-bottom-color: #d1d5db !important;
+  }
+}
