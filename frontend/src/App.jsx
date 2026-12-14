@@ -9,7 +9,7 @@ import PolicyDetailModal from './components/feed/PolicyDetailModal';
 import { TooltipProvider, AppTooltip } from './components/ui/Tooltip';
 import { AppAlertDialog } from './components/ui/Dialog';
 import { InsightsSkeleton, PolicyCardSkeleton } from './components/ui/Skeleton';
-import { API_BASE } from './api/client';
+import { API_BASE, IS_STATIC_MODE, apiFetch } from './api/client';
 import { cn } from './lib/cn';
 
 const CommandPalette = lazy(() => import('./components/layout/CommandPalette'));
@@ -216,7 +216,7 @@ export default function App() {
   // API 조회 함수들
   const fetchStats = useCallback(async () => {
     try {
-      const res = await fetch(`${API_BASE}/api/stats`);
+      const res = await apiFetch('/api/stats');
       if (res.ok) setStats(await res.json());
     } catch (err) {
       console.error('통계 조회 실패', err);
@@ -239,7 +239,7 @@ export default function App() {
       if (debouncedSearchQuery.trim()) params.append('search', debouncedSearchQuery.trim());
       params.append('limit', '80');
 
-      const res = await fetch(`${API_BASE}/api/documents?${params.toString()}`, {
+      const res = await apiFetch(`/api/documents?${params.toString()}`, {
         signal: controller.signal,
       });
       if (res.ok) {
@@ -279,7 +279,7 @@ export default function App() {
       params.append('min_edge', String(graphMinEdge));
       if (includeGraphDocs) params.append('include_docs', 'true');
 
-      const res = await fetch(`${API_BASE}/api/analytics/insights?${params.toString()}`, {
+      const res = await apiFetch(`/api/analytics/insights?${params.toString()}`, {
         signal: controller.signal,
       });
       if (res.ok) {
@@ -304,7 +304,7 @@ export default function App() {
 
   const fetchReports = useCallback(async () => {
     try {
-      const res = await fetch(`${API_BASE}/api/reports`);
+      const res = await apiFetch('/api/reports');
       if (res.ok) {
         const data = await res.json();
         setReports(data);
@@ -319,7 +319,7 @@ export default function App() {
 
   const fetchCollectConfig = useCallback(async () => {
     try {
-      const res = await fetch(`${API_BASE}/api/autosave/config`);
+      const res = await apiFetch('/api/autosave/config');
       if (res.ok) {
         const data = await res.json();
         setCollectConfig(data);
@@ -332,8 +332,12 @@ export default function App() {
 
   const saveCollectConfig = useCallback(
     async (newCfg) => {
+      if (IS_STATIC_MODE) {
+        showStatus('GitHub Pages 배포에서는 GitHub Actions가 6시간마다 자동 수집·갱신합니다.', 'info');
+        return;
+      }
       try {
-        const res = await fetch(`${API_BASE}/api/autosave/config`, {
+        const res = await apiFetch('/api/autosave/config', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(newCfg),
@@ -363,7 +367,7 @@ export default function App() {
         return;
       }
       try {
-        const res = await fetch(`${API_BASE}/api/documents/${docId}`);
+        const res = await apiFetch(`/api/documents/${docId}`);
         if (res.ok) {
           setSelectedPolicy(await res.json());
         } else {
@@ -399,9 +403,9 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [fetchTrends]);
 
-  // 백그라운드 수집 실시간 SSE 반영
+  // 백그라운드 수집 실시간 SSE 반영 (정적 GitHub Pages 모드에서는 비활성화)
   useEffect(() => {
-    if (typeof EventSource === 'undefined') return undefined;
+    if (IS_STATIC_MODE || typeof EventSource === 'undefined') return undefined;
     const es = new EventSource(`${API_BASE}/api/stream`);
 
     es.addEventListener('connected', (evt) => {
@@ -465,18 +469,22 @@ export default function App() {
   }, [fetchStats, fetchDocuments, fetchTrends, fetchCollectConfig, showStatus]);
 
   const triggerCollection = async () => {
+    if (IS_STATIC_MODE) {
+      showStatus('GitHub Pages 배포는 GitHub Actions가 6시간마다 42개 채널을 자동 수집·갱신합니다.', 'info');
+      return;
+    }
     if (isCollecting) return;
     setIsCollecting(true);
     showStatus('최신 교육정책 자료를 가져오고 있습니다...', 'info');
     try {
-      const res = await fetch(`${API_BASE}/api/collect?mock=false`, { method: 'POST' });
+      const res = await apiFetch('/api/collect?mock=false', { method: 'POST' });
       const data = await res.json().catch(() => ({}));
       if (data.started === false) {
         showStatus(data.message || '이미 수집이 진행 중입니다.', 'info');
       }
       const pollStatus = async () => {
         try {
-          const stRes = await fetch(`${API_BASE}/api/collect/status`);
+          const stRes = await apiFetch('/api/collect/status');
           if (!stRes.ok) {
             setIsCollecting(false);
             return;
@@ -507,7 +515,7 @@ export default function App() {
     try {
       const params = new URLSearchParams({ theme: safeTheme });
       if (daysAgo) params.append('days_ago', String(daysAgo));
-      const res = await fetch(`${API_BASE}/api/reports/generate?${params.toString()}`, {
+      const res = await apiFetch(`/api/reports/generate?${params.toString()}`, {
         method: 'POST',
       });
       if (res.ok) {

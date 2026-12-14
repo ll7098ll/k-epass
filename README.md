@@ -13,9 +13,10 @@
 [![Engine](https://img.shields.io/badge/Engine-Zero_API_Key_Local-1D4ED8?style=flat-square)](./ARCHITECTURE.md)
 [![Channels](https://img.shields.io/badge/Channels-42_Sources_(5_Groups)-059669?style=flat-square)](./docs/SCRAPERS.md)
 [![CI](https://github.com/ll7098ll/k-epass/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ll7098ll/k-epass/actions/workflows/ci.yml)
+[![Live Demo](https://img.shields.io/badge/Live_Demo-GitHub_Pages-2563EB?style=flat-square&logo=githubpages&logoColor=white)](https://ll7098ll.github.io/k-epass/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-1D4ED8?style=flat-square)](./LICENSE)
 
-[✨ 핵심 기능](#-핵심-기능) · [🔄 아키텍처](#-아키텍처-및-워크플로) · [📊 42개 수집 채널](#-42개-수집-채널-5대-데이터군) · [🚀 빠른 시작](#-빠른-시작-quick-start) · [📚 개발 문서 허브](#-개발-문서-허브) · [📁 프로젝트 구조](#-프로젝트-구조-directory-structure)
+[🌐 라이브 웹 대시보드](https://ll7098ll.github.io/k-epass/) · [✨ 핵심 기능](#-핵심-기능) · [🔄 아키텍처](#-아키텍처-및-워크플로) · [📊 42개 수집 채널](#-42개-수집-채널-5대-데이터군) · [🚀 빠른 시작](#-빠른-시작-quick-start) · [📚 개발 문서 허브](#-개발-문서-허브) · [📁 프로젝트 구조](#-프로젝트-구조-directory-structure)
 
 </div>
 
@@ -97,7 +98,9 @@
 
 ## 🚀 빠른 시작 (Quick Start)
 
-이 저장소에는 클론 직후 대시보드·지식 연결망·보고서를 바로 탐색할 수 있도록 **초기 샘플 SQLite 데이터베이스(`education_policy.db`, 정책 문서 426건 · 동향 보고서 16건)**가 포함되어 있습니다. 별도의 API 키 설정 없이 바로 실행됩니다.
+설치 없이 바로 체험하려면 **GitHub Pages 자동 갱신 대시보드**([https://ll7098ll.github.io/k-epass/](https://ll7098ll.github.io/k-epass/))에 접속하세요. GitHub Actions가 6시간마다 42개 채널을 수집해 정적 스냅샷을 자동 배포합니다.
+
+로컬 PC에서 실시간 SSE 오토세이브·수동 수집·DB 영구 저장을 모두 사용하려면 아래 방법으로 실행하세요. 이 저장소에는 클론 직후 대시보드·지식 연결망·보고서를 바로 탐색할 수 있도록 **초기 샘플 SQLite 데이터베이스(`education_policy.db`, 정책 문서 426건 · 동향 보고서 16건)**가 포함되어 있습니다. 별도의 API 키 설정 없이 바로 실행됩니다.
 
 ### 방법 1. Windows 원클릭 실행 (권장)
 
@@ -171,12 +174,13 @@ k-epass/
 │  ├─ tests/                               # 백엔드 자동 단위·통합 테스트 (23건)
 │  ├─ database.py                          # SQLAlchemy ORM(4테이블), SQLite WAL, 자동 마이그레이션
 │  ├─ event_bus.py                         # 스레드 안전 SSE 실시간 이벤트 브로드캐스터
+│  ├─ export_static_site.py                # GitHub Pages 정적 JSON 스냅샷 생성기 (Actions 연동)
 │  ├─ launcher.py                          # Windows 단독 실행파일(.exe) 진입점 (포트 자동 탐색·브라우저 오픈)
 │  ├─ main.py                              # 14개 REST/SSE API, APScheduler, 단일 포트 SPA 서빙
 │  └─ requirements.txt
 ├─ frontend/                               # React 19 + Vite 8 + Tailwind v4 + Base UI
 │  ├─ src/
-│  │  ├─ api/client.js                     # 상대 경로 API 클라이언트
+│  │  ├─ api/                              # 로컬 API 클라이언트(client.js) + 정적 Pages 어댑터(staticApi.js)
 │  │  ├─ constants/categories.js           # 12대 정책 분야·문서유형·지역·테마 상수
 │  │  ├─ lib/cn.js                         # clsx + tailwind-merge 클래스 유틸
 │  │  ├─ components/

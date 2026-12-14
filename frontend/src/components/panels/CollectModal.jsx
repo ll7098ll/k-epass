@@ -17,7 +17,7 @@ import { Button } from '../ui/Button';
 import { Badge } from '../ui/Badge';
 import { AppSelect } from '../ui/Select';
 import { AppSwitch, AppCheckbox, ProgressBar } from '../ui/Controls';
-import { API_BASE } from '../../api/client';
+import { IS_STATIC_MODE, apiFetch } from '../../api/client';
 import { cn } from '../../lib/cn';
 
 const SOURCE_GROUPS = [
@@ -117,7 +117,7 @@ export default function CollectModal({
   useEffect(() => {
     if (!isOpen) return;
     let active = true;
-    fetch(`${API_BASE}/api/autosave/history?limit=5`)
+    apiFetch('/api/autosave/history?limit=5')
       .then((res) => (res.ok ? res.json() : []))
       .then((data) => {
         if (active && Array.isArray(data)) setHistory(data);
@@ -183,7 +183,7 @@ export default function CollectModal({
               자료 수집 제어 센터
             </h2>
             <p className="text-[11.5px] text-[var(--text-muted)]">
-              28개 국내외 공식 교육채널 및 연구기관 파이프라인
+              42개 국내외 공식·연구·언론·입법·학술 채널 파이프라인
             </p>
           </div>
         </div>
@@ -217,10 +217,14 @@ export default function CollectModal({
               ) : (
                 <div className="flex items-center gap-2">
                   <span className="text-[13.5px] font-bold text-[var(--text-primary)]">
-                    {enabled ? '자동 수집 활성화됨' : '수동 수집 모드'}
+                    {IS_STATIC_MODE
+                      ? 'GitHub Pages 자동 스냅샷 모드'
+                      : enabled
+                        ? '자동 수집 활성화됨'
+                        : '수동 수집 모드'}
                   </span>
-                  <Badge variant={enabled ? 'ok' : 'neutral'} size="xs">
-                    {enabled ? 'ON' : 'OFF'}
+                  <Badge variant={IS_STATIC_MODE || enabled ? 'ok' : 'neutral'} size="xs">
+                    {IS_STATIC_MODE ? 'AUTO 6H' : enabled ? 'ON' : 'OFF'}
                   </Badge>
                 </div>
               )}
@@ -229,6 +233,11 @@ export default function CollectModal({
                 {isCollecting ? (
                   <>
                     채널 스캔 {scanned} / {total} ({pct}%)
+                  </>
+                ) : IS_STATIC_MODE ? (
+                  <>
+                    GitHub Actions가 6시간마다 42개 채널을 자동 수집·배포합니다
+                    {config?.generated_at && <> · 스냅샷 {formatTime(config.generated_at)}</>}
                   </>
                 ) : (
                   <>
@@ -241,16 +250,19 @@ export default function CollectModal({
               </div>
             </div>
 
-            <Button variant="primary" size="sm" onClick={onCollectNow} disabled={isCollecting}>
-              <RefreshCw size={13} className={isCollecting ? 'icon-spin' : undefined} />
-              <span>{isCollecting ? '수집 중...' : '지금 새 자료 가져오기'}</span>
-            </Button>
+            {!IS_STATIC_MODE && (
+              <Button variant="primary" size="sm" onClick={onCollectNow} disabled={isCollecting}>
+                <RefreshCw size={13} className={isCollecting ? 'icon-spin' : undefined} />
+                <span>{isCollecting ? '수집 중...' : '지금 새 자료 가져오기'}</span>
+              </Button>
+            )}
           </div>
 
           {isCollecting && <ProgressBar value={scanned} max={total} animated />}
         </div>
 
-        {/* 2. 자동 수집 스위치 & 간격 */}
+        {/* 2. 자동 수집 스위치 & 간격 (로컬 서버 모드에서만 변경 가능) */}
+        {!IS_STATIC_MODE && (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div className="flex items-center justify-between gap-3 rounded-[12px] border border-[var(--border-default)] bg-[var(--bg-surface)] px-4 py-3">
             <div>
@@ -279,6 +291,7 @@ export default function CollectModal({
             />
           </div>
         </div>
+        )}
 
         {/* 3. 수집 대상 기관 카드 체크리스트 */}
         <div className="flex flex-col gap-2">
@@ -370,9 +383,11 @@ export default function CollectModal({
         <Button variant="secondary" size="sm" onClick={handleClose}>
           닫기
         </Button>
-        <Button variant="primary" size="sm" onClick={handleSave} disabled={saving}>
-          {saving ? '저장 중...' : '설정 저장'}
-        </Button>
+        {!IS_STATIC_MODE && (
+          <Button variant="primary" size="sm" onClick={handleSave} disabled={saving}>
+            {saving ? '저장 중...' : '설정 저장'}
+          </Button>
+        )}
       </div>
     </AppDialog>
   );
