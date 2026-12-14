@@ -4,8 +4,8 @@ on:
   push:
     branches: [main]
   schedule:
-    # 6시간마다 42개 채널 자동 수집 및 GitHub Pages 스냅샷 갱신
-    - cron: "0 */6 * * *"
+    # 30분마다 42개 채널 자동 수집 및 GitHub Pages 스냅샷 갱신
+    - cron: "*/30 * * * *"
   workflow_dispatch:
     inputs:
       collect:

@@ -333,7 +333,7 @@ export default function App() {
   const saveCollectConfig = useCallback(
     async (newCfg) => {
       if (IS_STATIC_MODE) {
-        showStatus('GitHub Pages 배포에서는 GitHub Actions가 6시간마다 자동 수집·갱신합니다.', 'info');
+        showStatus('GitHub Pages 배포에서는 GitHub Actions가 30분마다 자동 수집·갱신합니다.', 'info');
         return;
       }
       try {
@@ -470,7 +470,7 @@ export default function App() {
 
   const triggerCollection = async () => {
     if (IS_STATIC_MODE) {
-      showStatus('GitHub Pages 배포는 GitHub Actions가 6시간마다 42개 채널을 자동 수집·갱신합니다.', 'info');
+      showStatus('GitHub Pages 배포는 GitHub Actions가 30분마다 42개 채널을 자동 수집·갱신합니다.', 'info');
       return;
     }
     if (isCollecting) return;

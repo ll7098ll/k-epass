@@ -98,7 +98,7 @@
 
 ## 🚀 빠른 시작 (Quick Start)
 
-설치 없이 바로 체험하려면 **GitHub Pages 자동 갱신 대시보드**([https://ll7098ll.github.io/k-epass/](https://ll7098ll.github.io/k-epass/))에 접속하세요. GitHub Actions가 6시간마다 42개 채널을 수집해 정적 스냅샷을 자동 배포합니다.
+설치 없이 바로 체험하려면 **GitHub Pages 자동 갱신 대시보드**([https://ll7098ll.github.io/k-epass/](https://ll7098ll.github.io/k-epass/))에 접속하세요. GitHub Actions가 30분마다 42개 채널을 수집해 정적 스냅샷을 자동 배포합니다.
 
 로컬 PC에서 실시간 SSE 오토세이브·수동 수집·DB 영구 저장을 모두 사용하려면 아래 방법으로 실행하세요. 이 저장소에는 클론 직후 대시보드·지식 연결망·보고서를 바로 탐색할 수 있도록 **초기 샘플 SQLite 데이터베이스(`education_policy.db`, 정책 문서 426건 · 동향 보고서 16건)**가 포함되어 있습니다. 별도의 API 키 설정 없이 바로 실행됩니다.
 

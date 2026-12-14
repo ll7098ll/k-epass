@@ -196,7 +196,7 @@ def export_static_snapshot(
             "total_channels": TOTAL_CHANNEL_COUNT,
             "autosave": {
                 "enabled": True,
-                "interval_minutes": 360,
+                "interval_minutes": 30,
                 "next_run_at": None,
                 "mode": "github-pages",
             },
@@ -227,7 +227,7 @@ def export_static_snapshot(
             "generated_at": generated_at,
             "config": {
                 "enabled": bool(cfg.enabled) if cfg else True,
-                "interval_minutes": 360,
+                "interval_minutes": 30,
                 "enabled_groups": _parse_groups(cfg.enabled_groups if cfg else None),
                 "next_run_at": None,
                 "running": False,

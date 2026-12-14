@@ -25,7 +25,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - `InsightsView` · `KeywordWordCloud` · `KeywordNetworkGraph`(60fps HTML5 Canvas 물리 시뮬레이션, 카메라 제어, 로컬 깊이 탐색, 타임랩스 재생, 전체화면 인스펙터, 원문 드릴다운) 구현
   - 자료 수집 제어 센터(`CollectModal.jsx`) 및 좌측 생성기·목차(TOC)·A4 인쇄 지원 보고서 뷰(`ReportsView.jsx`) 추가
 - **GitHub Pages + GitHub Actions 자동 스냅샷 배포 (`backend/export_static_site.py`, `frontend/src/api/staticApi.js`, `.github/workflows/deploy-pages.yml`)**
-  - 6시간 주기 자동 수집·정적 JSON 스냅샷 추출 후 GitHub Pages(`https://ll7098ll.github.io/k-epass/`)로 자동 배포하는 무비용 정적 호스팅 모드 지원
+  - 30분 주기 자동 수집·정적 JSON 스냅샷 추출 후 GitHub Pages(`https://ll7098ll.github.io/k-epass/`)로 자동 배포하는 무비용 정적 호스팅 모드 지원
   - 정적 모드에서도 다차원 필터·검색·동적 키워드 연결망 재계산·브라우저 내 6대 챕터 보고서 생성·A4 인쇄 완벽 지원 (`VITE_STATIC_MODE=true`)
 - **Windows 단독 실행파일(`.exe`) 패키징 (`backend/launcher.py`, `build_exe.bat`)**
   - PyInstaller `--onefile`로 `frontend/dist`를 내장한 `K-EPASS.exe` 빌드 지원, `sys.frozen` 환경의 DB·정적 파일 경로 자동 보정 및 사용 가능 포트(8000~8020) 자동 탐색

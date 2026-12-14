@@ -679,7 +679,7 @@ export async function staticApiFetch(path, options = {}) {
     return makeJsonResponse({
       ...autosave.config,
       static_mode: true,
-      message: 'GitHub Pages 정적 배포에서는 GitHub Actions가 6시간마다 자동 수집합니다.',
+      message: 'GitHub Pages 정적 배포에서는 GitHub Actions가 30분마다 자동 수집합니다.',
     });
   }
 
@@ -709,7 +709,7 @@ export async function staticApiFetch(path, options = {}) {
       started: false,
       running: false,
       static_mode: true,
-      message: 'GitHub Pages 정적 모드에서는 GitHub Actions가 6시간마다 자동 수집·배포합니다.',
+      message: 'GitHub Pages 정적 모드에서는 GitHub Actions가 30분마다 자동 수집·배포합니다.',
     });
   }
 

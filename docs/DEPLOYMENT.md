@@ -21,7 +21,7 @@ K-EPASS 백엔드(`backend/main.py`)는 `frontend/dist`가 존재할 때 `/asset
 
 - **라이브 URL**: `https://ll7098ll.github.io/k-epass/`
 - **자동 갱신 워크플로**: `.github/workflows/deploy-pages.yml`
-  - `main` 푸시, **6시간마다 자동 스케줄(`0 */6 * * *`)**, 또는 GitHub Actions `workflow_dispatch` 수동 실행 시 자동으로 동작합니다.
+  - `main` 푸시, **30분마다 자동 스케줄(`*/30 * * * *`)**, 또는 GitHub Actions `workflow_dispatch` 수동 실행 시 자동으로 동작합니다.
   - `python backend/export_static_site.py --collect --refresh-report`가 42개 채널을 수집·분류하고 `frontend/public/data/*.json`(문서·통계·키워드 연결망·보고서·이력)을 생성합니다.
   - 프론트엔드는 `VITE_STATIC_MODE=true` + `VITE_BASE_PATH=/k-epass/`로 빌드되며, `frontend/src/api/staticApi.js`가 정책 필터·검색·동적 키워드 연결망 재계산·브라우저 내 6대 챕터 보고서 생성까지 정적 스냅샷으로 처리합니다.
 - **로컬에서 정적 배포 빌드 테스트**:

@@ -224,7 +224,7 @@ export default function CollectModal({
                         : '수동 수집 모드'}
                   </span>
                   <Badge variant={IS_STATIC_MODE || enabled ? 'ok' : 'neutral'} size="xs">
-                    {IS_STATIC_MODE ? 'AUTO 6H' : enabled ? 'ON' : 'OFF'}
+                    {IS_STATIC_MODE ? 'AUTO 30M' : enabled ? 'ON' : 'OFF'}
                   </Badge>
                 </div>
               )}
@@ -236,7 +236,7 @@ export default function CollectModal({
                   </>
                 ) : IS_STATIC_MODE ? (
                   <>
-                    GitHub Actions가 6시간마다 42개 채널을 자동 수집·배포합니다
+                    GitHub Actions가 30분마다 42개 채널을 자동 수집·배포합니다
                     {config?.generated_at && <> · 스냅샷 {formatTime(config.generated_at)}</>}
                   </>
                 ) : (
