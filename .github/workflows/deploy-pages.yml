@@ -4,8 +4,8 @@ on:
   push:
     branches: [main]
   schedule:
-    # 비혼잡 시각(매시 23분·53분) 30분 주기로 42개 채널 자동 수집 및 GitHub Pages 갱신
-    - cron: "23,53 * * * *"
+    # 매시 정각(00분)·30분마다 42개 채널 자동 수집 및 GitHub Pages 갱신
+    - cron: "0,30 * * * *"
   workflow_dispatch:
     inputs:
       collect:
