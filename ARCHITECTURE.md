@@ -1,6 +1,6 @@
 # 🏛️ K-EPASS (교육정책 분석평가 지원시스템) 시스템 아키텍처
 
-K-EPASS는 **대한민국 교육부**, **전국 16개 시도교육청(광주·전남 통합 포함)**, 및 **주요 해외 교육기관(11개국·OECD·UNESCO)** 등 총 **28개 채널**의 교육정책 보도자료를 수집하고, Gemini 기반 멀티 에이전트 엔진을 통해 정책 요약·분류·영향도 평가·번역·공문서형 동향 보고서를 생성하는 교육정책 분석평가 지원시스템입니다.
+K-EPASS는 **대한민국 교육부**, **전국 16개 시도교육청**, **해외 11개국·국제기구**, 그리고 **국책연구기관·교육 전문언론·정책/입법·글로벌 학술(arXiv 등)** 총 **42개 채널(5대 데이터군)**의 교육정책 자료를 `APScheduler` 기반 실시간 오토세이브로 수집하고, 외부 AI API 키 없이 순수 Python 규칙·키워드 연결망 엔진으로 분석·시각화·보고서 발간을 수행하는 로컬 퍼스트 교육정책 분석평가 지원시스템입니다.
 
 <div align="center">
 
@@ -14,107 +14,114 @@ K-EPASS는 **대한민국 교육부**, **전국 16개 시도교육청(광주·�
 
 ```mermaid
 flowchart TB
-    subgraph ExternalSources ["외부 데이터 수집 채널 (총 28개)"]
+    subgraph ExternalSources ["외부 데이터 수집 채널 (총 42개 · 5대 데이터군)"]
         direction TB
-        MOE["대한민국 교육부 (moe.go.kr)\n보도자료 원문 + HWPX/PDF 첨부"]
-        LocalOffices["전국 16개 시도교육청\nTier 1 직접 파싱 / Tier 2 Playwright / Tier 3 RSS"]
-        GlobalGov["해외 11개국 및 국제기구\n(미국, 영국 Atom, OECD, UNESCO 등)"]
+        Press["공식 보도자료 press (28)\n교육부 · 16개 시도교육청(3계층) · 해외 11개국/OECD/UNESCO"]
+        Research["국책연구기관 research (4)\nKEDI · KICE · KERIS · KRIVET"]
+        Media["교육 전문언론 media (4)\n한국교육신문 · 에듀프레스 · 한국대학신문 · 베리타스알파"]
+        Legislation["정책·입법 legislation (3)\n정책브리핑(교육) · 국회 교육위 · 교육부 법령예고"]
+        Academic["해외·학술 academic (3)\narXiv 교육/AI Atom API · World Bank · Brookings"]
     end
 
-    subgraph BackendSystem ["Backend (FastAPI / Python)"]
+    subgraph BackendSystem ["Backend (FastAPI / Python · Port 8000)"]
         direction TB
-        MainAPI["FastAPI 서버 (main.py)\nREST API + Single-Port SPA 서빙 (Port 8000)"]
+        MainAPI["FastAPI 서버 (main.py)\n14개 REST/SSE API + Single-Port SPA 서빙"]
+        Scheduler["APScheduler (BackgroundScheduler)\n주기 자동수집 (기본 20분, 5~180분)"]
+        EventBus["RealtimeEventBus (event_bus.py)\n스레드 안전 SSE 브로드캐스터 (/api/stream)"]
 
-        subgraph ScraperEngine ["수집 엔진 (scrapers/)"]
-            KrScraper["kr_scraper.py\n교육부 수집 + 16개 시도교육청 레지스트리"]
-            KrRegional["kr_official_regional_scraper.py\n3계층 시도교육청 공식 수집기"]
-            GlobalScraper["global_scraper.py\n해외 11개국·국제기구 Atom/RSS 수집기"]
+        subgraph ScraperEngine ["병렬 수집 엔진 (scrapers/) · ThreadPoolExecutor(6)"]
+            KrScraper["kr_scraper.py\n교육부 + 16개 시도교육청 레지스트리"]
+            KrRegional["kr_official_regional_scraper.py\n3계층(HTML / Playwright / RSS)"]
+            GlobalScraper["global_scraper.py\n해외 11개국·국제기구 Atom/RSS"]
+            ExtScraper["extended_scrapers.py\n14개 확장 채널 + normalize_url"]
         end
 
-        subgraph AnalysisAgents ["멀티 에이전트 분석 모듈 (agents/)"]
-            AgentFactory["agent_factory.py\n모델 선택 · 다계층 Fallback · 핑 테스트"]
-            FilterAgent["FilterAgent\n정책 적합도 필터링"]
-            TranslateAgent["TranslationAgent\n영한 번역 및 키워드 추출"]
-            ClassifierAgent["ClassifierAgent\n6대 분야·학교급·영향도·4대 펄스 요약"]
-            ReportAgent["ReportAgent\n공문서형 4대 챕터 동향 보고서 작성"]
+        subgraph AnalysisEngine ["로컬 규칙·텍스트 마이닝 엔진 (agents/) · Zero API Key"]
+            TranslateAgent["TranslationAgent\n해외 원문 보존 + 국가/기관 태깅"]
+            ClassifierAgent["ClassifierAgent\n12대 영역·학교급·영향도·타깃·원문 발췌"]
+            KeywordEngine["keyword_engine.py\n보일러플레이트 정제·TF-IDF·동시출현·군집·인사이트"]
+            ReportAgent["ReportAgent\n6대 챕터(Ⅰ~Ⅵ) 사실 기반 동향 보고서"]
         end
 
-        subgraph Storage ["데이터베이스 (SQLite)"]
-            DB[("education_policy.db\nSQLAlchemy ORM + 자동 컬럼 마이그레이션")]
+        subgraph Storage ["데이터베이스 (SQLite WAL)"]
+            DB[("education_policy.db\n4개 테이블 + 자동 컬럼/인덱스 마이그레이션")]
         end
     end
 
-    subgraph LLMService ["Gemini API (BYOK / 환경변수 폴백)"]
-        GeminiChain["gemini-3.5-flash-lite (기본)\n→ 2.5-flash-lite → 2.0-flash-lite → 1.5-flash\n→ Rule-Based Fallback"]
-    end
-
-    subgraph FrontendSystem ["Frontend (React 19 / Vite 8)"]
+    subgraph FrontendSystem ["Frontend (React 19 / Vite 8 / Tailwind v4 / Base UI)"]
         direction TB
-        AppShell["App.jsx (전역 상태 · BYOK 헤더 · 기기 분기)"]
+        AppShell["App.jsx (전역 상태 · EventSource SSE · 3탭 전환 · ⌘K)"]
 
-        subgraph ResponsiveViews ["기기별 전용 뷰 (768px 기준)"]
-            PC["PC 뷰 (PCView)\n- 2열 그리드 (68:32)\n- 사이드바 위젯 · 보고서 모달"]
-            Mobile["모바일 뷰 (MobileView)\n- 5탭 하단 내비게이션\n- 바텀시트 필터"]
-            Settings["분석 엔진 설정\n- EngineSettingsPage (4탭)\n- ApiKeyModal (빠른 설정)"]
+        subgraph Views ["3탭 통합 워크스페이스 & 모달"]
+            Feed["정책 목록 (PolicyFeedView)\n12대 분야·5대 유형·지역·기간·정렬·CSV"]
+            Trends["동향 스튜디오 (InsightsView)\n워드클라우드 · 60fps Canvas 지식 연결망 · 타임랩스"]
+            Reports["보고서 (ReportsView)\n6대 챕터 생성기 · 자동 TOC · MD/A4 인쇄"]
+            Modals["제어 모달 & 팔레트\nCollectModal · PolicyDetailModal · CommandPalette"]
         end
 
         subgraph LocalState ["브라우저 로컬 저장소"]
-            LocalStorage[("localStorage\n- Gemini API 키/모델\n- 스크랩 보관함 · 테마 · 분석 파라미터")]
+            LocalStorage[("localStorage\n스크랩 보관함 · 라이트/다크 테마")]
         end
     end
 
     ExternalSources -->|HTTP / Atom / RSS / Playwright| ScraperEngine
+    Scheduler --> MainAPI
     ScraperEngine --> MainAPI
-    MainAPI --> AnalysisAgents
-    AnalysisAgents --> AgentFactory
-    AgentFactory <--> LLMService
+    MainAPI --> AnalysisEngine
     MainAPI --> Storage
-    FrontendSystem <-->|REST API + X-Gemini-Api-Key| MainAPI
-    AppShell --> PC
-    AppShell --> Mobile
-    AppShell --> Settings
+    MainAPI --> EventBus
+    EventBus -->|SSE text/event-stream| AppShell
+    FrontendSystem <-->|REST API (/api/*)| MainAPI
+    AppShell --> Feed
+    AppShell --> Trends
+    AppShell --> Reports
+    AppShell --> Modals
     AppShell <--> LocalState
 ```
 
 ---
 
-## 2. 데이터 처리 흐름
+## 2. 실시간 오토세이브 및 SSE 데이터 처리 흐름
 
-사용자가 **"데이터 동기화"**를 실행하면 백엔드 백그라운드 파이프라인이 다음 순서로 처리합니다.
+`APScheduler` 자동수집 주기가 도래하거나 사용자가 **수집 제어 센터(`CollectModal`)**에서 수동 수집을 실행하면 다음 2단계 파이프라인으로 처리됩니다.
 
 ```mermaid
 sequenceDiagram
     autonumber
     actor User as 사용자
-    participant Front as Frontend (React)
-    participant API as FastAPI 서버
-    participant Scrapers as 28개 수집 엔진
-    participant Agents as 분석 에이전트 + AgentFactory
-    participant DB as SQLite DB
+    participant Front as Frontend (React + EventSource)
+    participant API as FastAPI + APScheduler
+    participant Scrapers as 42개 수집 엔진 (ThreadPool 6)
+    participant Engine as 로컬 분석 엔진 (agents/)
+    participant DB as SQLite WAL DB
+    participant SSE as RealtimeEventBus (/api/stream)
 
-    User->>Front: [데이터 동기화] 실행
-    Front->>API: POST /api/collect (Header: X-Gemini-Api-Key, X-Gemini-Model)
-    API-->>Front: 즉시 응답 (백그라운드 수집 시작)
+    Front->>SSE: GET /api/stream (SSE 구독 연결)
+    SSE-->>Front: event: connected (현재 설정·실행 상태·다음 주기)
 
-    API->>Scrapers: 교육부 + 16개 시도교육청 + 해외 11개 기관 순차 수집
-    Scrapers-->>API: 정규화된 원시 문서 목록 반환
+    User->>Front: [지금 수집] 클릭 (또는 APScheduler 주기 트리거)
+    Front->>API: POST /api/collect
+    API-->>Front: 즉시 응답 (백그라운드 수집 시작, 중복 실행 잠금)
+    API->>SSE: publish(collection_started)
 
-    loop 문서별 처리 (트랜잭션 단위)
-        API->>DB: URL 기준 중복 검사
+    API->>Scrapers: 활성 데이터군(최대 42개 채널) 병렬 I/O 수집
+    Scrapers-->>API: 원시 문서 배치 반환 (실패 소스는 0건 반환 · 기록)
+    API->>SSE: publish(collection_progress)
+
+    loop 문서별 순차 처리 (건별 오토세이브 커밋)
+        API->>DB: normalize_url() URL + 최근 14일 출처/제목 이중 중복 검사
         alt 신규 문서
-            alt 해외 문서 (lang != 'ko')
-                API->>Agents: TranslationAgent (영한 번역 및 키워드 5개 추출)
-                Agents-->>API: 번역 결과 반환
-            end
-            API->>Agents: ClassifierAgent (분류·학교급·영향도·타깃·4대 펄스 요약)
-            Agents-->>API: 구조화 분석 결과 반환
-            API->>DB: PolicyDocument 커밋 저장 (오류 시 rollback 후 다음 문서 진행)
+            API->>Engine: TranslationAgent(국가 태깅) + ClassifierAgent(12대 영역·발췌·키워드)
+            Engine-->>API: 구조화 분석 결과 반환 (analysis_source="rule")
+            API->>DB: PolicyDocument 커밋 (오류 시 rollback 후 계속)
+            API->>SSE: publish(doc_saved, serialized_doc)
+            SSE-->>Front: 실시간 피드·배지 즉시 갱신
         end
     end
 
-    Front->>API: GET /api/documents & GET /api/stats (갱신 조회)
-    API-->>Front: 최신 문서 및 집계 지표 전달
-    Front-->>User: 대시보드 화면 갱신
+    API->>DB: CollectionRun 실행 이력 완료 기록
+    API->>SSE: publish(collection_finished, next_run_at)
+    SSE-->>Front: 완료 토스트 및 통계/동향 갱신
 ```
 
 ---
@@ -123,156 +130,182 @@ sequenceDiagram
 
 ```text
 k-epass/
-├── backend/                               # 백엔드 서버 (FastAPI)
-│   ├── agents/                            # 멀티 에이전트 분석 모듈
-│   │   ├── agent_factory.py               # Gemini 초기화, 다계층 Fallback, 핑 테스트
-│   │   ├── classifier_agent.py            # 6대 분야·학교급·영향도·타깃·4대 펄스 요약
-│   │   ├── filter_agent.py                # 교육정책 적합성 판별
-│   │   ├── report_agent.py                # 공문서형 4대 챕터 동향 보고서 작성
-│   │   └── translate_agent.py             # 해외 문서 영한 번역 및 키워드 추출
-│   ├── scrapers/                          # 28개 채널 수집 엔진
-│   │   ├── base_scraper.py                # 수집기 공통 베이스 및 Mock 데이터 제공
-│   │   ├── kr_scraper.py                  # 교육부 공식 수집기 + 16개 시도교육청 레지스트리
-│   │   ├── kr_official_regional_scraper.py# 시도교육청 3계층(직접/Playwright/RSS) 수집기
-│   │   └── global_scraper.py              # 해외 11개국 및 OECD·UNESCO 수집기
-│   ├── database.py                        # SQLAlchemy ORM 모델 및 자동 컬럼 마이그레이션
-│   ├── main.py                            # FastAPI 엔드포인트 및 SPA 단일 포트 서빙
-│   └── requirements.txt                   # 백엔드 Python 의존성
+├── backend/                                 # FastAPI 백엔드 서버
+│   ├── agents/                              # 로컬 규칙·텍스트 마이닝 엔진 (Zero API Key)
+│   │   ├── classifier_agent.py              # 12대 영역·6대 학교급·영향도·수혜 타깃·원문 발췌
+│   │   ├── keyword_engine.py                # 보일러플레이트 정제·도메인 사전·TF-IDF·동시출현·군집
+│   │   ├── report_agent.py                  # 6대 챕터(Ⅰ~Ⅵ) 사실 기반 동향 보고서 생성
+│   │   └── translate_agent.py               # 해외 문서 원문 보존 + 국가/기관 키워드 태깅
+│   ├── scrapers/                            # 42개 채널 수집 엔진 (5대 데이터군)
+│   │   ├── base_scraper.py                  # 수집기 베이스 클래스 및 데이터 진위 규약
+│   │   ├── kr_scraper.py                    # 교육부 직접 수집 + 16개 시도교육청 레지스트리
+│   │   ├── kr_official_regional_scraper.py  # 시도교육청 3계층(HTML / Playwright / RSS)
+│   │   ├── global_scraper.py                # 해외 11개국 및 OECD·UNESCO 수집기
+│   │   └── extended_scrapers.py             # 14개 확장 채널(연구·언론·입법·arXiv/학술) + normalize_url
+│   ├── tests/                               # 자동 단위·통합 테스트 (23건)
+│   │   ├── test_data_integrity.py           # 스크레이퍼 진위·규칙 분류·보고서 테스트
+│   │   ├── test_keyword_network_and_insights.py # 키워드·동시출현·12대 분류·인사이트 API 테스트
+│   │   ├── test_autosave_and_extended.py    # WAL·URL정규화·14개 확장채널·SSE·오토세이브 API 테스트
+│   │   └── test_security_and_client.py      # 로컬 CORS 화이트리스트·수집 상태 테스트
+│   ├── database.py                          # SQLAlchemy ORM(4테이블), SQLite WAL, 자동 마이그레이션
+│   ├── event_bus.py                         # 스레드 안전 SSE 이벤트 브로드캐스터
+│   ├── launcher.py                          # PyInstaller 단독 실행파일(.exe) 진입점
+│   ├── main.py                              # 14개 REST/SSE API, APScheduler, SPA 단일 포트 서빙
+│   └── requirements.txt
 │
-├── frontend/                              # 프론트엔드 SPA (React 19 + Vite 8)
+├── frontend/                                # React 19 + Vite 8 + Tailwind v4 + Base UI
+│   ├── public/
+│   │   └── favicon.svg                      # K-Beacon Prism 브랜드 파비콘
 │   ├── src/
+│   │   ├── api/client.js                    # 상대 경로 API 베이스 (`''`)
+│   │   ├── constants/categories.js          # 12대 분야·5대 문서유형·지역·보고서 테마 상수
+│   │   ├── lib/cn.js                        # clsx + tailwind-merge 유틸리티
 │   │   ├── components/
-│   │   │   ├── pc/                        # PC 전용 뷰 (2열 대시보드)
-│   │   │   │   ├── PCHeader.jsx           # 상단 헤더 및 주요 기능 버튼
-│   │   │   │   └── PCView.jsx             # 메인 피드(68%) + 사이드바(32%)
-│   │   │   ├── mobile/                    # 모바일 전용 뷰
-│   │   │   │   ├── MobileHeader.jsx       # 모바일 헤더
-│   │   │   │   └── MobileView.jsx         # 5탭 화면 (피드·브리핑·보고서·현황·보관함)
-│   │   │   ├── feed/                      # 피드 및 정책 상세 컴포넌트
-│   │   │   │   ├── PolicyCard.jsx         # 개별 정책 카드 (영향도·타깃·요약·재분석)
-│   │   │   │   ├── FilterToolbar.jsx      # 다차원 필터 도구 모음
-│   │   │   │   ├── TodayKeyBriefing.jsx   # 주요 정책 브리핑 카드
-│   │   │   │   ├── PolicyDetailModal.jsx  # 정책 원문/번역/첨부파일/인쇄 상세 모달
-│   │   │   │   └── MobileFilterSheet.jsx  # 모바일 바텀시트 필터
-│   │   │   ├── panels/                    # 분석 위젯 및 보고서 패널
-│   │   │   │   ├── SidebarWidgets.jsx     # PC 사이드바 위젯 컨테이너
-│   │   │   │   ├── AIReportModal.jsx      # 보고서 전문 열람·복사·다운로드·인쇄 모달
-│   │   │   │   ├── AIReportViewer.jsx     # 보고서 뷰어 컴포넌트
-│   │   │   │   ├── MarkdownViewer.jsx     # 표·개조식 마크다운 렌더러
-│   │   │   │   ├── RegionalPulsePanel.jsx # 기관·지역별 수집 현황
-│   │   │   │   ├── TrendingKeywordsPanel.jsx # 주요 현안 키워드
-│   │   │   │   └── ScrapBookmarksPanel.jsx   # 스크랩 보관함 관리
-│   │   │   ├── settings/                  # 분석 엔진(BYOK) 설정 UI
-│   │   │   │   ├── EngineSettingsPage.jsx # 4탭 전용 설정 페이지 (인증·모델·파라미터·채널)
-│   │   │   │   └── ApiKeyModal.jsx        # 빠른 API 키 설정 모달
-│   │   │   └── layout/
-│   │   │       ├── BottomMobileNav.jsx    # 모바일 하단 5탭 내비게이션
-│   │   │       └── TopHeader.jsx          # 공통 헤더 유틸
-│   │   ├── styles/                        # 디자인 토큰 및 스타일시트
-│   │   │   ├── theme.css                  # 라이트·다크 모드 CSS 변수
-│   │   │   ├── layout.css                 # 반응형 그리드 및 레이아웃
-│   │   │   └── components.css             # 컴포넌트 스타일 및 A4 인쇄 스타일
-│   │   ├── App.jsx                        # 최상위 상태 관리 및 API 통신
+│   │   │   ├── analytics/                   # 동향 · 지식 연결망 스튜디오
+│   │   │   │   ├── InsightsView.jsx         # 다차원 필터 + KPI + 워드클라우드/그래프 전환
+│   │   │   │   ├── KeywordWordCloud.jsx     # 인터랙티브 워드클라우드
+│   │   │   │   ├── KeywordNetworkGraph.jsx  # 60fps Canvas 연결망 컨테이너·인스펙터·전체화면
+│   │   │   │   └── graph/                   # 명령형 60fps 물리/렌더 엔진 (React re-render 분리)
+│   │   │   │       ├── graphConfig.js       # 그래프 모델 빌더·테마·기본 설정
+│   │   │   │       ├── graphSimulation.js   # Force-Directed 물리 시뮬레이션
+│   │   │   │       ├── graphCamera.js       # 줌·팬·핀치·flyTo 카메라 컨트롤러
+│   │   │   │       ├── graphRenderer.js     # 고DPI HTML5 Canvas 렌더러
+│   │   │   │       ├── GraphSettingsPanel.jsx # 물리력·라벨·표시 옵션 제어 패널
+│   │   │   │       └── GraphTimelapseBar.jsx  # 시계열 키워드 전개 타임랩스 재생 바
+│   │   │   ├── brand/
+│   │   │   │   └── BrandLogo.jsx            # K-Beacon Prism CI 마크 및 워드마크
+│   │   │   ├── feed/
+│   │   │   │   ├── PolicyFeedView.jsx       # 다차원 필터·정렬·CSV·보관함 피드 뷰
+│   │   │   │   ├── PolicyCard.jsx           # 정책 카드 (유형·분야·영향도·요약·스크랩)
+│   │   │   │   └── PolicyDetailModal.jsx    # 원문·첨부파일·키워드·A4 인쇄 상세 모달
+│   │   │   ├── layout/
+│   │   │   │   ├── TopHeader.jsx            # 브랜드 CI·3탭 캡슐 내비·검색+⌘K·수집·테마
+│   │   │   │   ├── BottomMobileNav.jsx      # 모바일 하단 3탭 내비게이션
+│   │   │   │   └── CommandPalette.jsx       # 글로벌 ⌘K / Ctrl+K 키보드 커맨드 팔레트
+│   │   │   ├── panels/
+│   │   │   │   ├── CollectModal.jsx         # 오토세이브 설정·5대 데이터군·실시간 진행률·이력
+│   │   │   │   ├── ReportsView.jsx          # 보고서 생성기·아카이브·자동 TOC·내보내기/인쇄
+│   │   │   │   └── MarkdownViewer.jsx       # 표·개조식 마크다운 렌더러
+│   │   │   └── ui/                          # Base UI + CVA 디자인 프리미티브
+│   │   │       ├── Badge.jsx · Button.jsx · Controls.jsx · Dialog.jsx
+│   │   │       └── Select.jsx · Skeleton.jsx · Tooltip.jsx
+│   │   ├── styles/
+│   │   │   ├── tokens.css                   # 라이트/다크 KRDS 디자인 토큰
+│   │   │   ├── graph.css                    # 지식 연결망 캔버스/인스펙터 스타일
+│   │   │   ├── markdown.css                 # 보고서 마크다운 타이포그래피
+│   │   │   └── print.css                    # A4 공문 인쇄 전용 스타일 (`@media print`)
+│   │   ├── App.jsx                          # 전역 상태·SSE 구독·View Transitions·lazy 청크
+│   │   ├── index.css                        # Tailwind v4 진입점
 │   │   └── main.jsx
+│   ├── vite.config.js                       # Tailwind v4 플러그인, Rolldown 코드 스플리팅, /api 프록시
 │   └── package.json
 │
-├── docs/                                  # 상세 기술 및 사용자 문서
-│   ├── API.md                             # REST API 명세서
-│   ├── USER_GUIDE.md                      # 사용자 가이드 및 FAQ
-│   └── SCRAPERS.md                        # 28개 수집 채널 및 확장 가이드
-├── run_system.bat                         # Windows 원클릭 실행 스크립트
-└── education_policy.db                    # SQLite 데이터베이스 (초기 샘플 데이터 포함)
+├── docs/                                    # 기술·운영·사용자 문서 허브 및 SVG 자산
+├── run_system.bat                           # Windows 원클릭 실행 스크립트
+├── build_exe.bat                            # Windows 단독 실행파일(.exe) PyInstaller 빌드 스크립트
+└── education_policy.db                      # SQLite WAL 데이터베이스 (샘플 426건·보고서 16건)
 ```
 
 ---
 
 ## 4. 프론트엔드 주요 아키텍처
 
-### 4.1 기기별 전용 뷰 분리
-- 화면 너비 `768px` 기준으로 PC 전용 뷰(`PCView`)와 모바일 전용 뷰(`MobileView`)를 분기 렌더링합니다.
-- **PC**: 2열 그리드(메인 피드 68% : 사이드바 32%)로 정책 피드와 분석 보고서·키워드·기관 현황·보관함을 동시 조회합니다.
-- **모바일**: 하단 5탭 내비게이션(전체 정책 / 주요 브리핑 / 동향 보고서 / 기관별 현황 / 보관함)과 바텀시트 필터(`MobileFilterSheet`)를 제공합니다.
+### 4.1 3탭 통합 워크스페이스 & `⌘K` 커맨드 팔레트
+- 기존 PC/모바일 이원화 뷰를 반응형 **통합 3탭 구조**(`정책 목록` / `동향` / `보고서`)로 재설계했습니다.
+- 데스크톱은 상단 캡슐 내비게이션(`TopHeader`), 모바일(`≤768px`)은 하단 3탭(`BottomMobileNav`)을 제공하며, View Transitions API로 부드럽게 전환됩니다.
+- 어디서나 `⌘K` / `Ctrl+K`로 `CommandPalette`를 열어 정책 검색, 문서 바로 열기, 화면 전환, 12대 분야 이동, 수집 제어 센터, 테마 전환을 키보드만으로 실행할 수 있습니다.
+- `CommandPalette`, `InsightsView`, `ReportsView`, `CollectModal`은 `React.lazy()` + Vite 8 Rolldown 코드 스플리팅으로 초기 로딩 번들을 최소화했습니다.
 
-### 4.2 다차원 필터링 및 정렬
-- **분야 (6종)**: `초중등교육`, `고등교육`, `AI/디지털 교육`, `교육 복지/늘봄`, `교권/안전`, `글로벌 교육동향`
-- **학교급 (6종)**: `유아/보육`, `초등`, `중고등`, `대학/고등교육`, `평생/직업`, `전체`
-- **지역/출처**: `교육부(전국/중앙)`, 전국 16개 시도교육청, `해외`(11개국·국제기구)
-- **기간**: 최근 7일 / 30일 / 90일 / 1년
-- **정렬**: 최신순(`latest`), 중요도순(`importance` — `HIGH` → `MEDIUM` → `LOW`), 오래된순(`oldest`)
-- **통합 검색**: 원제목, 번역제목, 원문, 키워드, 발행처 교차 부분일치 검색
+### 4.2 60fps HTML5 Canvas 지식 연결망 엔진 (`components/analytics/graph/`)
+- React 상태 리렌더링을 완전히 분리한 명령형 3모듈(`ForceGraphSimulation`, `GraphCamera`, `GraphCanvasRenderer`)로 60fps 물리 시뮬레이션과 고DPI 렌더링을 수행합니다.
+- 노드 검색, 클릭 시 `flyTo` 카메라 포커스, 로컬 이웃 깊이 탐색(1~2-hop), 시계열 타임랩스 재생(`GraphTimelapseBar`), 하이브리드 문서 노드(`include_docs=true`), 전체화면 인스펙터, 클릭 시 원문 `PolicyDetailModal` 드릴다운을 지원합니다.
 
-### 4.3 분석 엔진 설정 (BYOK) 및 로컬 상태
-- `EngineSettingsPage`(4탭: API 인증 / 모델 선택 / 분석 파라미터 / 수집 채널 현황)와 빠른 설정 모달(`ApiKeyModal`)을 제공합니다.
-- 사용자 Gemini API 키(`eduradar_gemini_api_key`)와 선택 모델(`eduradar_gemini_model`)은 브라우저 `localStorage`에만 보관되며, 백엔드 호출 시 `X-Gemini-Api-Key` / `X-Gemini-Model` 헤더로 전송됩니다.
-- 스크랩 보관함(`eduradar_bookmarks`) 및 테마(`eduradar_theme`: `light` / `dark`) 역시 `localStorage`에 영속화됩니다.
-
-### 4.4 내보내기 및 인쇄
-- 필터링된 정책 목록 CSV 다운로드 (UTF-8 BOM 적용으로 Microsoft Excel 한글 깨짐 방지)
-- 동향 보고서 마크다운(`.md`) 다운로드 및 클립보드 복사
-- 보고서 및 정책 상세 모달 A4 인쇄 최적화(`@media print`)
+### 4.3 다차원 필터링 및 12대 정책 영역
+- **12대 분야**: `AI/디지털 교육`, `대입·수능·평가`, `교육과정·수업`, `고등교육·대학`, `진로·직업·평생`, `유아·돌봄·복지`, `특수·다문화·포용`, `교원·연수·인사`, `교권/안전`, `교육행정·재정·자치`, `글로벌 교육동향`, `초중등교육`
+- **5대 문서 유형 (`doc_type`)**: `press`(보도자료), `research`(국책연구), `media`(교육언론), `legislation`(정책·입법), `academic`(해외·학술)
+- **지역/출처**: `전국/중앙`, 16개 시도교육청, `해외`(해외%/국제기구%)
+- **기간·정렬·검색**: 최근 7/30/90/365일, 최신순/중요도순/오래된순, 5개 필드(원제목·번역제목·본문·키워드·발행처) 교차 검색(260ms 디바운스 + `AbortController`)
 
 ---
 
-## 5. 백엔드 수집 및 분석 모듈
+## 5. 백엔드 수집 · 분석 · 실시간 스트리밍 모듈
 
-### 5.1 28개 채널 수집 엔진
-- **`KrMinistryOfficialScraper`**: 교육부(`moe.go.kr`) 공식 보도자료 게시판 HTML을 직접 파싱하여 제목·등록일·담당부서·본문·첨부파일(`.hwpx`/`.pdf`) 링크를 추출합니다.
-- **`KrOfficialRegionalScraper`**: 전국 16개 시도교육청(광주·전남 통합 포함)을 대상으로 3계층 수집을 수행합니다.
-  - **Tier 1 (직접 HTML 파싱)**: 경기, 서울, 인천, 울산, 전북, 제주, 경북 (7개 교육청)
-  - **Tier 2 (Playwright 헤드리스 브라우저)**: 부산 (`pen.go.kr`)
-  - **Tier 3 (공식 보도자료 RSS 피드 폴백)**: 대구, 대전, 세종, 강원, 충북, 충남, 광주·전남, 경남 (8개 교육청) 및 Tier 1/2 장애 시 자동 대체
-- **`GlobalGovScraper`**: 영국 교육부(DfE) 공식 Atom 피드 및 미국 ED, OECD, UNESCO, 호주, 싱가포르, 일본, 캐나다, 핀란드, 독일, 에스토니아 등 11개 해외 기관 피드를 수집합니다.
+### 5.1 42개 채널 병렬 수집 엔진 (`backend/scrapers/`)
+- `run_collection_pipeline()`은 `ThreadPoolExecutor(max_workers=6)`로 활성화된 소스 그룹의 네트워크 I/O를 병렬 수행한 뒤, SQLite 쓰기 경합을 막기 위해 순차 루프에서 문서 단위로 커밋합니다.
+- `normalize_url()`이 `utm_*`, `fbclid`, `gclid`, `ref` 추적 파라미터와 프래그먼트를 제거하고, URL UNIQUE 체크 + 최근 14일 동일 `(source_name, title)` 이중 중복 체크를 수행합니다.
+- 수집 실패 시 가짜 mock 데이터를 절대 생성하지 않고 `[]`를 반환하며(`BaseScraper.fail`), 실패 기관 목록을 `CollectionRun.failed_sources_json`에 투명하게 기록합니다.
 
-### 5.2 멀티 에이전트 분석 모듈 (`backend/agents/`)
-- **`agent_factory.py` (다계층 모델 Fallback 체인)**:
-  `사용자 지정/기본 모델 (gemini-3.5-flash-lite)` → `gemini-2.5-flash-lite` → `gemini-2.0-flash-lite` → `gemini-1.5-flash` → **규칙 기반(Rule-Based) 폴백 엔진**
-  API 키가 없거나 특정 모델이 할당량·오류로 실패해도 서비스가 중단되지 않습니다.
-- **`TranslationAgent`**: 해외 보도자료 제목·본문을 정책 실무 한국어로 번역하고 핵심 키워드 5개를 추출합니다.
-- **`ClassifierAgent`**:
-  - 6대 분야 및 6대 학교급 자동 분류
-  - 4대 정책 펄스 구조화 요약: `1. [추진 배경]` / `2. [주요 내용 및 지원]` / `3. [시행 일정]` / `4. [기대 효과]`
-  - 정책 영향도(`HIGH` / `MEDIUM` / `LOW`) 및 핵심 수혜 타깃(`target_audience`) 도출
-  - 개별 문서에 대한 즉시 심층 재분석(`POST /api/documents/{doc_id}/re-analyze`) 지원
-- **`ReportAgent`**: 테마별 최근 정책 문서 최대 20~25건을 종합하여 정부 공문서 개조식 표준(Ⅰ~Ⅳ, ■, ○, -, ※) 4대 챕터 마크다운 보고서를 생성합니다.
+### 5.2 로컬 규칙·키워드 마이닝 엔진 (`backend/agents/`)
+- **`ClassifierAgent`**: 단어 경계 정규식 기반 12대 분야 분류, 6대 학교급 판정, 영향도(`HIGH`/`MEDIUM`/`LOW`), 수혜 타깃, 안내 문구·반복 배너를 제외한 본문 원문 발췌(`summary_3lines`), 키워드 추출을 수행합니다.
+- **`keyword_engine.py`**: 외부 NLP 패키지 없이 순수 Python으로 보일러플레이트 정제, 교육정책 도메인 복합용어 사전(`DOMAIN_LEXICON`), 한국어 조사 정제, TF-IDF 가중치, 동시출현 그래프, 가중 레이블 전파 군집 탐지, 중심성, 사실 기반 인사이트 요약을 500건 기준 150ms 이내로 계산합니다.
+- **`ReportAgent`**: `analyze_keyword_landscape()`와 다차원 통계를 결합해 **6대 챕터(Ⅰ. 요약 / Ⅱ. 주요 키워드 / Ⅲ. 분야별 현황 / Ⅳ. 주요 정책 / Ⅴ. 국내 자료 목록 / Ⅵ. 국외 자료 목록)** 마크다운 보고서를 생성합니다.
+- **`TranslationAgent`**: 해외 문서 원문을 변조 없이 보존하면서 국가·국제기구 키워드 태그를 추출합니다.
 
 ---
 
-## 6. 데이터베이스 구조 (`education_policy.db`)
+## 6. 데이터베이스 구조 (`education_policy.db`, SQLite WAL)
 
-애플리케이션 기동 시 `init_db()`가 테이블을 자동 생성하고, 기존 SQLite 파일에 누락된 신규 컬럼이 있으면 `ALTER TABLE` 자동 마이그레이션을 수행합니다.
+애플리케이션 기동 시 SQLite 연결마다 `PRAGMA journal_mode=WAL;`, `PRAGMA synchronous=NORMAL;`, `PRAGMA busy_timeout=5000;`을 적용해 백그라운드 오토세이브 쓰기와 프론트엔드 조회 동시성을 확보합니다. `init_db()`는 4개 테이블과 누락 컬럼·인덱스를 자동 마이그레이션합니다.
 
-### `policy_documents` (정책 문서)
+### 6.1 `policy_documents` (정책 문서)
 | 필드명 | 타입 | 기본값 / 제약 | 설명 |
 | :--- | :--- | :--- | :--- |
 | `id` | `Integer` | PK, Index | 문서 식별자 |
 | `title` | `String(500)` | Not Null | 원본 제목 |
 | `content` | `Text` | Not Null | 원문 내용 |
-| `source_name` | `String(100)` | Not Null | 발행 기관 (교육부, 서울시교육청, UK DfE 등) |
-| `url` | `String(1000)` | Unique, Not Null | 원문 URL (중복 수집 방지 키) |
-| `published_at` | `DateTime` | `utcnow` | 발행 일시 |
+| `source_name` | `String(100)` | Not Null | 발행 기관 (교육부, KEDI, arXiv 등) |
+| `url` | `String(1000)` | Unique, Not Null | 정규화된 원문 URL (중복 방지 키) |
+| `published_at` | `DateTime` | `utc_now`, Index | 발행 일시 (UTC naive) |
 | `lang` | `String(10)` | `"ko"` | 원문 언어 코드 (`ko`, `en` 등) |
-| `translated_title` | `String(500)` | Nullable | 한국어 번역 제목 (해외 문서) |
-| `translated_content` | `Text` | Nullable | 한국어 번역 본문 (해외 문서) |
-| `category` | `String(100)` | Nullable | 6대 정책 분야 |
+| `translated_title` | `String(500)` | Nullable | 번역 제목 (레거시 호환 필드) |
+| `translated_content` | `Text` | Nullable | 번역 본문 (레거시 호환 필드) |
+| `category` | `String(100)` | Index, Nullable | 12대 교육정책 영역 |
 | `keywords` | `String(500)` | Nullable | 쉼표 구분 핵심 키워드 |
-| `region` | `String(50)` | `"전국/중앙"` | 관할 지역 (`서울`, `경기`, `해외/영국`, `국제기구/OECD` 등) |
-| `department` | `String(100)` | Nullable | 담당 부서 |
-| `school_level` | `String(50)` | `"전체"` | 대상 학교급 |
-| `summary_3lines` | `Text` | Nullable | 4대 정책 펄스 구조화 요약 |
-| `attachment_url` | `String(1000)` | Nullable | 원문 첨부파일 다운로드 URL |
-| `attachment_name` | `String(500)` | Nullable | 첨부파일 명칭 (`.hwpx`/`.pdf` 등) |
+| `region` | `String(50)` | `"전국/중앙"`, Index | 관할 지역 (`서울`, `경기`, `해외/영국`, `국제기구/학술` 등) |
+| `department` | `String(100)` | Nullable | 담당 부서 / 기관 / 저자 |
+| `school_level` | `String(50)` | `"전체"`, Index | 대상 학교급 (6종) |
+| `summary_3lines` | `Text` | Nullable | 본문 핵심 문장 원문 발췌 |
+| `attachment_url` | `String(1000)` | Nullable | 첨부 공문서(`.hwpx`/`.pdf`) 다운로드 URL |
+| `attachment_name` | `String(500)` | Nullable | 첨부파일 명칭 |
 | `impact_level` | `String(20)` | `"MEDIUM"` | 정책 영향도 (`HIGH`, `MEDIUM`, `LOW`) |
-| `target_audience` | `String(200)` | Nullable | 핵심 수혜 대상 태그 (예: `초등교원, 학부모`) |
-| `created_at` | `DateTime` | `utcnow` | DB 적재 일시 |
+| `target_audience` | `String(200)` | Nullable | 핵심 수혜 대상 태그 |
+| `analysis_source` | `String(20)` | `"rule"`, Index | 분석 출처 (`rule` / 레거시 `llm`) |
+| `is_sample` | `Boolean` | `False` | `mock=true` 시연 데이터 여부 |
+| `doc_type` | `String(40)` | `"press"`, Index | 데이터군 (`press`, `research`, `media`, `legislation`, `academic`) |
+| `created_at` | `DateTime` | `utc_now` | DB 적재 일시 |
 
-### `policy_reports` (동향 분석 보고서)
+### 6.2 `policy_reports` (동향 분석 보고서)
 | 필드명 | 타입 | 기본값 / 제약 | 설명 |
 | :--- | :--- | :--- | :--- |
 | `id` | `Integer` | PK, Index | 보고서 식별자 |
 | `report_date` | `String(50)` | Not Null | 작성 기준일 (`YYYY-MM-DD`) |
-| `title` | `String(500)` | Not Null | 보고서 제목 (예: `[전체 종합 정책 인텔리전스 리포트] 2026-12-10`) |
-| `content` | `Text` | Not Null | 4대 챕터 공문서형 마크다운 본문 |
-| `created_at` | `DateTime` | `utcnow` | 생성 일시 |
+| `title` | `String(500)` | Not Null | 보고서 제목 (예: `[전체 종합 교육정책 보고서] 2026-12-14`) |
+| `content` | `Text` | Not Null | 6대 챕터(Ⅰ~Ⅵ) 사실 기반 마크다운 본문 |
+| `report_source` | `String(20)` | `"rule"` | 생성 출처 (`rule`) |
+| `created_at` | `DateTime` | `utc_now` | 생성 일시 |
+
+### 6.3 `auto_collect_config` (실시간 자동수집 설정, 단일 행 `id=1`)
+| 필드명 | 타입 | 기본값 / 제약 | 설명 |
+| :--- | :--- | :--- | :--- |
+| `id` | `Integer` | PK (`1`) | 단일 설정 레코드 식별자 |
+| `enabled` | `Boolean` | `True` | `APScheduler` 자동수집 활성화 여부 |
+| `interval_minutes` | `Integer` | `20` | 수집 주기(분, `5` ~ `180`) |
+| `enabled_groups` | `String(200)` | `"press,research,media,legislation,academic"` | 활성 데이터군 목록 (쉼표 구분) |
+| `updated_at` | `DateTime` | `utc_now` | 최근 설정 변경 시각 |
+
+### 6.4 `collection_runs` (자동·수동 수집 실행 이력)
+| 필드명 | 타입 | 기본값 / 제약 | 설명 |
+| :--- | :--- | :--- | :--- |
+| `id` | `Integer` | PK, Index | 실행 이력 식별자 |
+| `trigger` | `String(20)` | `"auto"` | 실행 주체 (`auto` / `manual`) |
+| `status` | `String(20)` | `"running"` | 실행 상태 (`running` / `success` / `error`) |
+| `started_at` | `DateTime` | `utc_now`, Index | 시작 시각 |
+| `finished_at` | `DateTime` | Nullable | 종료 시각 |
+| `added_count` | `Integer` | `0` | 신규 저장 문서 수 |
+| `scanned_sources` | `Integer` | `0` | 탐색 완료 채널 수 |
+| `failed_count` | `Integer` | `0` | 실패/0건 채널 수 |
+| `failed_sources_json` | `Text` | `"[]"` | 실패 기관명 JSON 배열 |
+| `error_message` | `Text` | Nullable | 예기치 않은 오류 메시지 |
 
 ---
 
@@ -280,5 +313,6 @@ k-epass/
 
 `backend/main.py`는 `frontend/dist` 디렉토리가 존재할 경우 `/assets` 정적 파일과 SPA 라우팅(`index.html`)을 FastAPI 포트(`8000`)에서 직접 서빙합니다.
 
-- `/api/*` 경로는 FastAPI REST 라우터가 우선 처리하며, 미등록 `/api/*` 경로는 `404`를 반환합니다.
+- `/api/*` 경로는 FastAPI REST/SSE 라우터가 우선 처리하며, 미등록 `/api/*` 경로는 `404`를 반환합니다.
+- 정적 파일 요청은 `os.path.realpath()`로 `frontend/dist` 경계 내부인지 검증하여 경로 탈출(Path Traversal)을 차단합니다.
 - 그 외 프론트엔드 경로는 `frontend/dist/index.html`로 폴백하여 별도의 웹 서버 없이 `http://localhost:8000` 단일 주소로 전체 서비스를 운영할 수 있습니다.

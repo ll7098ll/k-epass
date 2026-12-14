@@ -1,6 +1,6 @@
 # 🛠️ K-EPASS 개발 안내서 (Development Guide)
 
-본 문서는 **K-EPASS (교육정책 분석평가 지원시스템)**의 로컬 개발 환경 구축, 테스트 및 검증 명령어, 코드베이스 구조, 그리고 수집기·AI 에이전트·UI 확장 방법을 안내합니다.
+본 문서는 **K-EPASS (교육정책 분석평가 지원시스템)**의 로컬 개발 환경 구축, 테스트 및 검증 명령어, 코드베이스 규약, 그리고 수집기·키워드 마이닝 엔진·UI 확장 방법을 안내합니다.
 
 ---
 
@@ -8,8 +8,8 @@
 
 | 도구 | 권장 버전 | 용도 |
 | :--- | :--- | :--- |
-| **Python** | 3.10 이상 (3.12+ 권장) | FastAPI 백엔드, SQLAlchemy, 수집기·에이전트 |
-| **Node.js / npm** | Node 20 이상 (22+ 권장) | React 19 + Vite 8 프론트엔드 빌드 및 Oxlint |
+| **Python** | 3.10 이상 (3.12+ 권장) | FastAPI 백엔드, SQLAlchemy, APScheduler, 수집기·키워드 엔진 |
+| **Node.js / npm** | Node 20.19+ / 22+ 권장 | React 19 + Vite 8 + Tailwind CSS v4 빌드 및 Oxlint |
 | **Playwright Chromium** | 선택 (`playwright install chromium`) | 부산시교육청 등 동적/보안 게시판 Tier 2 직접 수집 |
 
 ---
@@ -31,8 +31,9 @@ cd backend
 python -m uvicorn main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
-- 서버 기동 시 `database.py`의 `init_db()`가 루트 `education_policy.db`를 초기화하고 누락 컬럼을 자동 마이그레이션(`ALTER TABLE`)합니다.
-- Swagger UI(`http://localhost:8000/docs`)에서 모든 엔드포인트를 대화형으로 호출할 수 있습니다.
+- 서버 기동 시 `database.py`의 `init_db()`가 루트 `education_policy.db`에 SQLite WAL 모드를 적용하고 4개 테이블과 누락 컬럼·인덱스를 자동 마이그레이션합니다.
+- `APScheduler` 자동수집을 개발/테스트 중 일시 비활성화하려면 환경변수 `KEPASS_DISABLE_SCHEDULER=1`을 설정합니다.
+- Swagger UI(`http://localhost:8000/docs`)에서 모든 REST 엔드포인트를 대화형으로 호출할 수 있습니다.
 
 ### 2.2 프론트엔드 개발 서버 (Vite HMR)
 
@@ -54,11 +55,12 @@ npm run dev
 코드 수정 후 커밋·PR 전에 아래 명령어를 모두 통과하는지 확인하세요.
 
 ```bash
-# 1. 백엔드 Python 문법 검사 및 단위 테스트
+# 1. 백엔드 Python 문법 검사 및 전체 테스트 (총 23건)
 python -m compileall -q backend
 python -m unittest discover -s backend/tests -v
+pytest backend/tests/test_autosave_and_extended.py -v
 
-# 2. 프론트엔드 정적 분석 (Oxlint) 및 프로덕션 빌드
+# 2. 프론트엔드 정적 분석 (Oxlint) 및 프로덕션 빌드 (Vite 8)
 cd frontend
 npm run lint
 npm run build
@@ -66,34 +68,40 @@ npm run build
 
 ### 3.1 외부 크롤링 없이 파이프라인 빠르게 테스트하기 (Mock 모드)
 
-실제 28개 외부 기관에 HTTP 요청을 보내지 않고 수집 → 번역 → 분류 → SQLite 적재 파이프라인을 검증하려면 `mock=true` 쿼리를 사용합니다.
+실제 42개 외부 채널에 HTTP 요청을 보내지 않고 수집 → 태그/분류 → SQLite WAL 적재 → SSE 브로드캐스트 파이프라인을 검증하려면 `mock=true` 쿼리를 사용합니다.
 
 ```bash
 curl -X POST "http://localhost:8000/api/collect?mock=true"
 ```
 
-### 3.2 API 키 없이 규칙 기반 폴백 동작 확인하기
-- `X-Gemini-Api-Key` 헤더와 `.env`의 `GEMINI_API_KEY`를 모두 비운 상태에서 `/api/documents/{doc_id}/re-analyze` 또는 `/api/reports/generate`를 호출하면 `ClassifierAgent._rule_based_analyze()`(원문 발췌 + `analysis_source: "rule"`)와 `ReportAgent._factual_digest_report()`(사실 기반 집계 + `report_source: "rule"`)가 즉시 응답하는지 확인할 수 있습니다.
+### 3.2 키워드·분류 일괄 재색인 및 인사이트 확인
+```bash
+# 전체 문서 12대 영역·키워드 재색인
+curl -X POST "http://localhost:8000/api/keywords/reindex"
+
+# 워드클라우드·동시출현 연결망·하이브리드 문서 노드 조회
+curl "http://localhost:8000/api/analytics/insights?top_n=60&min_edge=2&include_docs=true"
+```
 
 ---
 
 ## 4. 코드베이스 핵심 규약
 
 ### 4.1 백엔드 (`backend/`)
-- **LLM 생성 일원화 및 스레드 안전성**: 모든 에이전트는 `agents/agent_factory.py`의 `generate_content_with_fallback()`을 호출해 요청별 독립 `google.genai.Client`로 5단계 Fallback 체인(`gemini-3.8-flash` → `3.6-flash` → `3.5-flash-lite` → `4-hydrogen` → `2.5-flash-lite`)을 실행합니다.
+- **Zero API Key 로컬 분석**: 외부 LLM API에 의존하지 않고 순수 Python 규칙·텍스트 마이닝(`classifier_agent.py`, `keyword_engine.py`, `report_agent.py`, `translate_agent.py`)으로 100% 사실 기반 분석을 수행합니다.
 - **데이터 진위 원칙**: 스크레이퍼는 수집 실패 시 절대 mock 데이터를 반환하지 않고 `[]`를 반환합니다. mock 데이터는 `mock_mode=True`일 때만 `is_sample=True`와 함께 반환됩니다.
-- **병렬 수집 + 트랜잭션 격리**: `main.py`의 `run_collection_pipeline()`은 `ThreadPoolExecutor`로 28개 소스를 병렬 수집한 뒤, 독립 DB 세션에서 문서 단위로 `db.commit()` / `db.rollback()`을 수행합니다.
-- **중복 방지 키**: `PolicyDocument.url`은 `UNIQUE` 제약이 걸려 있으며 적재 전 선조회로 중복 수집을 차단합니다.
+- **2단계 병렬 수집 + SQLite WAL**: `run_collection_pipeline()`은 `ThreadPoolExecutor(max_workers=6)`로 42개 채널 I/O를 병렬 처리한 뒤, 순차 루프에서 `normalize_url()` 정규화·이중 중복 체크·문서 단위 커밋을 수행하며 `RealtimeEventBus.publish()`로 SSE 이벤트를 브로드캐스트합니다.
+- **자동 마이그레이션**: `PolicyDocument`나 `PolicyReport`에 컬럼을 추가할 때는 `database.py`의 `init_db()` 마이그레이션 딕셔너리에도 함께 등록해 기존 DB 파일과 하위 호환을 유지합니다.
 
 ### 4.2 프론트엔드 (`frontend/src/`)
-- **KRDS 디자인 토큰**: 색상은 하드코딩 대신 `src/styles/theme.css`의 `--save-*` CSS 변수를 사용해 라이트·다크 모드 및 A4 인쇄 스타일 일관성을 유지합니다.
-- **PC/모바일 분리 원칙**: `App.jsx`가 `window.innerWidth < 768` 기준으로 `PCView`와 `MobileView`를 분기하므로, 신규 위젯 추가 시 두 뷰의 대응 탭/패널을 함께 반영합니다.
-- **BYOK 헤더 헬퍼**: 모든 AI 연관 `fetch` 요청에는 `App.jsx`의 `getAiHeaders()`를 사용해 `X-Gemini-Api-Key`와 `X-Gemini-Model`을 일관되게 주입합니다.
+- **디자인 시스템**: **Tailwind CSS v4 (`@tailwindcss/vite`)** + **Base UI (`@base-ui/react`)** + **CVA** + `src/styles/tokens.css`의 CSS 변수를 사용해 라이트·다크 모드와 `print.css` A4 인쇄 일관성을 유지합니다.
+- **통합 3탭 & 지연 로딩**: `App.jsx`는 `feed` / `trends` / `reports` 3탭과 `EventSource('/api/stream')` 구독을 관리하며, 대형 뷰(`InsightsView`, `ReportsView`, `CollectModal`, `CommandPalette`)는 `React.lazy()`로 코드 스플리팅합니다.
+- **60fps Canvas 연결망 분리**: `components/analytics/graph/`의 `ForceGraphSimulation`, `GraphCamera`, `GraphCanvasRenderer`는 React state와 분리된 명령형 엔진으로 유지해 드래그·줌·타임랩스 시 프레임 드롭을 방지합니다.
 
 ---
 
 ## 5. 확장 가이드
 
-- **신규 수집 채널 추가**: [docs/SCRAPERS.md](./SCRAPERS.md)의 표준 반환 스키마와 3계층 폴백 규약을 참고하세요.
-- **신규 분석 필드 추가**: `backend/database.py`의 `PolicyDocument` 모델과 `init_db()` 내 `new_columns` 딕셔너리에 동시 등록하면 기존 SQLite 사용자도 파일 삭제 없이 자동 마이그레이션됩니다.
+- **신규 수집 채널 추가**: [docs/SCRAPERS.md](./SCRAPERS.md)의 5대 데이터군 규약 및 `EXTENDED_SOURCES_REGISTRY` 스키마를 참고하세요.
+- **도메인 키워드/카테고리 확장**: `backend/agents/keyword_engine.py`의 `DOMAIN_LEXICON` 및 `backend/agents/classifier_agent.py`의 `CATEGORIES`를 수정한 뒤 `POST /api/keywords/reindex`로 기존 문서에 반영할 수 있습니다.
 - **PR 제출 전 확인**: [CONTRIBUTING.md](../CONTRIBUTING.md) 및 [.github/PULL_REQUEST_TEMPLATE.md](../.github/PULL_REQUEST_TEMPLATE.md) 체크리스트를 확인하세요.
