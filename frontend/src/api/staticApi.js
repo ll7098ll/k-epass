@@ -28,7 +28,7 @@ function makeJsonResponse(data, status = 200) {
 
 async function loadJson(key, filename) {
   if (cache[key]) return cache[key];
-  const res = await fetch(`${BASE_URL}data/${filename}`);
+  const res = await fetch(`${BASE_URL}data/${filename}`, { cache: 'no-cache' });
   if (!res.ok) {
     throw new Error(`정적 스냅샷(${filename})을 불러오지 못했습니다 (${res.status})`);
   }

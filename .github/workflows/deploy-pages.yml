@@ -4,8 +4,8 @@ on:
   push:
     branches: [main]
   schedule:
-    # 30분마다 42개 채널 자동 수집 및 GitHub Pages 스냅샷 갱신
-    - cron: "*/30 * * * *"
+    # 비혼잡 시각(매시 23분·53분) 30분 주기로 42개 채널 자동 수집 및 GitHub Pages 갱신
+    - cron: "23,53 * * * *"
   workflow_dispatch:
     inputs:
       collect:
@@ -30,6 +30,14 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Restore accumulated SQLite DB cache
+        uses: actions/cache/restore@v4
+        with:
+          path: education_policy.db
+          key: kepass-db-${{ github.run_id }}
+          restore-keys: |
+            kepass-db-
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
@@ -50,6 +58,14 @@ jobs:
           else
             python backend/export_static_site.py
           fi
+          python -c "import sqlite3; c=sqlite3.connect('education_policy.db'); c.execute('PRAGMA wal_checkpoint(TRUNCATE);'); c.close()"
+
+      - name: Save accumulated SQLite DB cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: education_policy.db
+          key: kepass-db-${{ github.run_id }}
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
