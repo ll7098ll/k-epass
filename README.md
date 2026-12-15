@@ -98,7 +98,7 @@
 
 ## 🚀 빠른 시작 (Quick Start)
 
-설치 없이 바로 체험하려면 **GitHub Pages 자동 갱신 대시보드**([https://ll7098ll.github.io/k-epass/](https://ll7098ll.github.io/k-epass/))에 접속하세요. GitHub Actions가 30분마다 42개 채널을 수집해 정적 스냅샷을 자동 배포합니다.
+설치 없이 바로 체험하려면 **GitHub Pages 자동 갱신 대시보드**([https://ll7098ll.github.io/k-epass/](https://ll7098ll.github.io/k-epass/))에 접속하세요. GitHub Actions가 매시 28분·58분(30분 주기)마다 42개 채널을 수집하고 Actions 캐시로 누적 DB를 유지하며 정적 스냅샷을 자동 배포합니다.
 
 로컬 PC에서 실시간 SSE 오토세이브·수동 수집·DB 영구 저장을 모두 사용하려면 아래 방법으로 실행하세요. 이 저장소에는 클론 직후 대시보드·지식 연결망·보고서를 바로 탐색할 수 있도록 **초기 샘플 SQLite 데이터베이스(`education_policy.db`, 정책 문서 426건 · 동향 보고서 16건)**가 포함되어 있습니다. 별도의 API 키 설정 없이 바로 실행됩니다.
 
@@ -171,7 +171,7 @@ k-epass/
 │  │  ├─ kr_official_regional_scraper.py   # 시도교육청 3계층(HTML/Playwright/RSS) 수집기
 │  │  ├─ global_scraper.py                 # 해외 11개국·OECD·UNESCO 수집기
 │  │  └─ extended_scrapers.py              # 14개 확장 채널 (연구·언론·입법·arXiv/학술)
-│  ├─ tests/                               # 백엔드 자동 단위·통합 테스트 (23건)
+│  ├─ tests/                               # 백엔드 자동 단위·통합 테스트 (24건)
 │  ├─ database.py                          # SQLAlchemy ORM(4테이블), SQLite WAL, 자동 마이그레이션
 │  ├─ event_bus.py                         # 스레드 안전 SSE 실시간 이벤트 브로드캐스터
 │  ├─ export_static_site.py                # GitHub Pages 정적 JSON 스냅샷 생성기 (Actions 연동)
@@ -200,8 +200,8 @@ k-epass/
 │  ├─ USER_GUIDE.md                        # 실무 사용자 매뉴얼 및 FAQ
 │  ├─ SCRAPERS.md                          # 42개 수집 채널(5대 데이터군) 및 확장 규약
 │  ├─ DEVELOPMENT.md                       # 로컬 개발·검증·확장 안내서
-│  └─ DEPLOYMENT.md                        # 단일 포트·Docker·Nginx(SSE 포함) 배포 가이드
-├─ .github/                                # GitHub Actions CI, 이슈·PR 템플릿
+│  └─ DEPLOYMENT.md                        # GitHub Pages 자동 스냅샷·단일 포트·Docker·Nginx(SSE 포함) 배포 가이드
+├─ .github/                                # GitHub Actions CI(ci.yml)·Pages 배포(deploy-pages.yml), 이슈·PR 템플릿
 ├─ ARCHITECTURE.md                         # 시스템 구조도, SSE/오토세이브 시퀀스, 4테이블 DB 스키마
 ├─ education_policy.db                     # 초기 샘플 SQLite DB (정책 문서 426건, 동향 보고서 16건)
 ├─ run_system.bat                          # Windows 원클릭 실행 스크립트
@@ -218,8 +218,8 @@ k-epass/
 * 🧩 [**REST & SSE API 명세서 (docs/API.md)**](./docs/API.md) : 14개 엔드포인트, SSE 이벤트 포맷, 요청/응답 JSON 및 cURL 예시
 * 🧭 [**사용자 가이드 (docs/USER_GUIDE.md)**](./docs/USER_GUIDE.md) : 즉시 실행, 수집 제어 센터, 12대 분야 필터, 지식 연결망 스튜디오, 6대 챕터 보고서·FAQ
 * 🌐 [**42개 수집 채널 레퍼런스 (docs/SCRAPERS.md)**](./docs/SCRAPERS.md) : 5대 데이터군(보도자료·국책연구·교육언론·정책입법·해외학술) 수집 명세 및 확장 규약
-* 🛠️ [**개발 안내서 (docs/DEVELOPMENT.md)**](./docs/DEVELOPMENT.md) : 로컬 개발 환경, 23건 테스트·Oxlint·Vite 빌드 검증, 수집기·키워드 엔진·UI 확장 절차
-* 🚢 [**배포 가이드 (docs/DEPLOYMENT.md)**](./docs/DEPLOYMENT.md) : 단일 포트 운영, Docker 컨테이너, Nginx HTTPS + SSE 리버스 프록시 구성, SQLite WAL 백업
+* 🛠️ [**개발 안내서 (docs/DEVELOPMENT.md)**](./docs/DEVELOPMENT.md) : 로컬 개발 환경, 24건 테스트·Oxlint·Vite 빌드 검증, 정적 스냅샷 검증, 수집기·키워드 엔진·UI 확장 절차
+* 🚢 [**배포 가이드 (docs/DEPLOYMENT.md)**](./docs/DEPLOYMENT.md) : GitHub Pages 30분 자동 스냅샷 배포, 단일 포트 운영, Docker 컨테이너, Nginx HTTPS + SSE 리버스 프록시 구성, SQLite WAL 백업
 * 🤝 [**기여 가이드 (CONTRIBUTING.md)**](./CONTRIBUTING.md) · 🛡️ [**보안 정책 (SECURITY.md)**](./SECURITY.md) · 📜 [**행동 강령 (CODE_OF_CONDUCT.md)**](./CODE_OF_CONDUCT.md) · 📝 [**변경 이력 (CHANGELOG.md)**](./CHANGELOG.md)
 
 ---

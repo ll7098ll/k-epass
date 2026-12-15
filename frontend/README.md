@@ -18,10 +18,14 @@ npm run lint
 
 # 프로덕션 번들 빌드 (결과물: frontend/dist -> FastAPI 단일 포트 서빙에 사용)
 npm run build
+
+# GitHub Pages 정적 스냅샷 모드 빌드 (frontend/public/data/*.json 필요)
+VITE_STATIC_MODE=true VITE_BASE_PATH=/k-epass/ npm run build
 ```
 
 ## 주요 디렉토리
 
+- `src/api/`: 로컬 FastAPI 클라이언트(`client.js`) 및 GitHub Pages 정적 스냅샷 어댑터(`staticApi.js` — `cache: 'no-cache'`, 클라이언트 필터·그래프·6대 챕터 보고서 생성)
 - `src/components/analytics/`: 동향 · 지식 연결망 스튜디오 (`InsightsView`, `KeywordWordCloud`, `KeywordNetworkGraph`) 및 `graph/` 60fps HTML5 Canvas 물리·카메라·렌더·타임랩스 엔진
 - `src/components/feed/`: 다차원 정책 피드 (`PolicyFeedView`, `PolicyCard`, `PolicyDetailModal`)
 - `src/components/layout/`: 상단 3탭 헤더 (`TopHeader`), 모바일 하단 3탭 (`BottomMobileNav`), 글로벌 `⌘K` 커맨드 팔레트 (`CommandPalette`)
