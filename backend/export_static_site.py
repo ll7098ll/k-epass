@@ -67,11 +67,11 @@ def _serialize_report(report: PolicyReport) -> dict[str, Any]:
     }
 
 
-def _collect_fresh_documents() -> dict[str, Any]:
+def _collect_fresh_documents(trigger_kind: str = "auto") -> dict[str, Any]:
     """외부 채널 최신 수집 실행 (개별 채널 장애 시에도 기존 DB 데이터로 안전 진행)."""
     db = SessionLocal()
     failed_sources: list[str] = []
-    run_record = CollectionRun(trigger="auto", status="running", started_at=utc_now())
+    run_record = CollectionRun(trigger=trigger_kind, status="running", started_at=utc_now())
     db.add(run_record)
     db.commit()
     db.refresh(run_record)
@@ -82,7 +82,7 @@ def _collect_fresh_documents() -> dict[str, Any]:
             mock_mode=False,
             failed_sources_out=failed_sources,
             enabled_groups=set(ALL_SOURCE_GROUPS),
-            trigger="auto",
+            trigger=trigger_kind,
         )
         run_record.status = "success"
         run_record.finished_at = utc_now()
@@ -144,13 +144,17 @@ def export_static_snapshot(
     output_dir: str | Path,
     collect: bool = False,
     refresh_report: bool = False,
+    trigger_event: str | None = None,
 ) -> dict[str, Any]:
     """현재 SQLite DB 스냅샷을 정적 JSON 파일 세트로 내보냅니다."""
     init_db()
 
+    event_name = trigger_event or os.getenv("KEPASS_TRIGGER_EVENT") or os.getenv("GITHUB_EVENT_NAME") or "local"
+    trigger_kind = "manual" if event_name == "workflow_dispatch" else "auto"
+
     collect_summary = None
     if collect:
-        collect_summary = _collect_fresh_documents()
+        collect_summary = _collect_fresh_documents(trigger_kind=trigger_kind)
 
     if refresh_report:
         added_new = bool(collect_summary and collect_summary.get("added_count", 0) > 0)
@@ -225,6 +229,7 @@ def export_static_snapshot(
         autosave_payload = {
             "mode": "github-pages",
             "generated_at": generated_at,
+            "trigger_event": event_name,
             "config": {
                 "enabled": bool(cfg.enabled) if cfg else True,
                 "interval_minutes": 30,
@@ -237,6 +242,7 @@ def export_static_snapshot(
                 "subscribers": 0,
                 "static_mode": True,
                 "generated_at": generated_at,
+                "trigger_event": event_name,
                 "last_run": history_payload[0] if history_payload else None,
             },
             "history": history_payload,

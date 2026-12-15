@@ -236,8 +236,17 @@ export default function CollectModal({
                   </>
                 ) : IS_STATIC_MODE ? (
                   <>
-                    GitHub Actions가 30분마다 42개 채널을 자동 수집·배포합니다
-                    {config?.generated_at && <> · 스냅샷 {formatTime(config.generated_at)}</>}
+                    GitHub Actions가 매시 정각·30분 배포 목표로 자동 수집합니다
+                    {config?.generated_at && (
+                      <>
+                        {' '}· 스냅샷 {formatTime(config.generated_at)}
+                        {config.trigger_event === 'schedule'
+                          ? ' (자동)'
+                          : config.trigger_event === 'workflow_dispatch'
+                            ? ' (수동)'
+                            : ''}
+                      </>
+                    )}
                   </>
                 ) : (
                   <>

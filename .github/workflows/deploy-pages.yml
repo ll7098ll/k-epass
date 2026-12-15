@@ -4,17 +4,17 @@ on:
   push:
     branches: [main]
   schedule:
-    # 매시 정각(00분)·30분마다 42개 채널 자동 수집 및 GitHub Pages 갱신
-    - cron: "0,30 * * * *"
+    - cron: '28,58 * * * *'
   workflow_dispatch:
     inputs:
       collect:
-        description: "배포 전 42개 채널 실시간 수집 실행 여부"
+        description: 'Run 42-channel live collection before deploy'
         type: boolean
         default: true
 
 permissions:
   contents: read
+  actions: write
   pages: write
   id-token: write
 
@@ -34,8 +34,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: education_policy.db
-          key: kepass-db-${{ github.run_id }}
+          key: kepass-db-v2-${{ github.run_id }}
           restore-keys: |
+            kepass-db-v2-
             kepass-db-
 
       - name: Set up Python
@@ -52,20 +53,21 @@ jobs:
         timeout-minutes: 8
         env:
           SHOULD_COLLECT: ${{ github.event_name != 'workflow_dispatch' || inputs.collect }}
+          KEPASS_TRIGGER_EVENT: ${{ github.event_name }}
         run: |
           if [ "$SHOULD_COLLECT" = "true" ]; then
             python backend/export_static_site.py --collect --refresh-report
           else
             python backend/export_static_site.py
           fi
-          python -c "import sqlite3; c=sqlite3.connect('education_policy.db'); c.execute('PRAGMA wal_checkpoint(TRUNCATE);'); c.close()"
+          python -c "import sqlite3; c=sqlite3.connect('education_policy.db'); c.execute('PRAGMA wal_checkpoint(TRUNCATE);'); res=c.execute('PRAGMA integrity_check;').fetchall(); c.close(); assert res==[('ok',)], f'DB integrity failed: {res}'"
 
       - name: Save accumulated SQLite DB cache
-        if: always()
+        if: success()
         uses: actions/cache/save@v4
         with:
           path: education_policy.db
-          key: kepass-db-${{ github.run_id }}
+          key: kepass-db-v2-${{ github.run_id }}
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -88,6 +90,17 @@ jobs:
 
       - name: Setup Pages
         uses: actions/configure-pages@v5
+
+      - name: Remove duplicate github-pages artifacts on re-run
+        if: github.run_attempt > 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ids=$(gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts" --jq '.artifacts[] | select(.name=="github-pages") | .id')
+          for id in $ids; do
+            echo "Deleting prior github-pages artifact: $id"
+            gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$id" || true
+          done
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

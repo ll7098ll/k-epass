@@ -44,6 +44,7 @@ class StaticSiteExportTest(unittest.TestCase):
 
             autosave = json.loads((Path(tmpdir) / "autosave.json").read_text(encoding="utf-8"))
             self.assertTrue(autosave["config"]["static_mode"])
+            self.assertIn("trigger_event", autosave["config"])
 
 
 if __name__ == "__main__":
