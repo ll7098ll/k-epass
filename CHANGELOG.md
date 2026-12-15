@@ -25,17 +25,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - `InsightsView` · `KeywordWordCloud` · `KeywordNetworkGraph`(60fps HTML5 Canvas 물리 시뮬레이션, 카메라 제어, 로컬 깊이 탐색, 타임랩스 재생, 전체화면 인스펙터, 원문 드릴다운) 구현
   - 자료 수집 제어 센터(`CollectModal.jsx`) 및 좌측 생성기·목차(TOC)·A4 인쇄 지원 보고서 뷰(`ReportsView.jsx`) 추가
 - **GitHub Pages + GitHub Actions 자동 스냅샷 배포 (`backend/export_static_site.py`, `frontend/src/api/staticApi.js`, `.github/workflows/deploy-pages.yml`)**
-  - 30분 주기 자동 수집·정적 JSON 스냅샷 추출 후 GitHub Pages(`https://ll7098ll.github.io/k-epass/`)로 자동 배포하는 무비용 정적 호스팅 모드 지원
+  - 매시 28분·58분(30분 주기, `:00`/`:30` 큐 혼잡 회피) 자동 수집·정적 JSON 스냅샷 추출 후 GitHub Pages(`https://ll7098ll.github.io/k-epass/`)로 자동 배포하는 무비용 정적 호스팅 모드 지원
+  - `actions/cache` 기반 누적 SQLite DB 보존, `PRAGMA wal_checkpoint(TRUNCATE)` 및 `PRAGMA integrity_check` 무결성 검증, 워크플로 재실행(Re-run) 시 중복 `github-pages` 아티팩트 자동 정리, `staticApi.js` `cache: 'no-cache'` 적용으로 배포 안정성 강화 (2026-12-15)
   - 정적 모드에서도 다차원 필터·검색·동적 키워드 연결망 재계산·브라우저 내 6대 챕터 보고서 생성·A4 인쇄 완벽 지원 (`VITE_STATIC_MODE=true`)
 - **Windows 단독 실행파일(`.exe`) 패키징 (`backend/launcher.py`, `build_exe.bat`)**
   - PyInstaller `--onefile`로 `frontend/dist`를 내장한 `K-EPASS.exe` 빌드 지원, `sys.frozen` 환경의 DB·정적 파일 경로 자동 보정 및 사용 가능 포트(8000~8020) 자동 탐색
 - **자동화 테스트 확대**
-  - `backend/tests/test_autosave_and_extended.py`(5건) 및 `backend/tests/test_keyword_network_and_insights.py`(8건) 추가, 총 23건 테스트 통과
+  - `backend/tests/test_autosave_and_extended.py`(5건), `backend/tests/test_keyword_network_and_insights.py`(8건), `backend/tests/test_static_export.py`(1건) 추가, 총 24건 테스트 통과
 
 ### Changed
 - **Zero API Key 로컬 규칙 기반 아키텍처 전환**: 외부 생성형 AI(`google-genai`, Gemini API, BYOK 헤더/모달/설정 페이지)를 제거하고, 12대 교육정책 영역 분류(`ClassifierAgent`), 원문 발췌, 국가/기관 키워드 태깅(`TranslationAgent`), 6대 챕터(Ⅰ~Ⅵ) 사실 기반 동향 보고서(`ReportAgent`)로 일원화
 - **프론트엔드 빌드 최적화**: React `lazy()` 및 Vite 8 Rolldown 코드 스플리팅(`vendor-react`, `vendor-icons`, 뷰별 청크 분리) 적용, Oxlint 경고 0건 유지
-- **초기 샘플 DB 및 CI 갱신**: `education_policy.db`를 5대 데이터군 포함 **426건 정책 문서 · 16건 동향 보고서**로 갱신하고 WAL 체크포인트 완료; GitHub Actions CI에 전체 23건 백엔드 테스트 및 최신 프론트엔드 의존성 설치 반영
+- **초기 샘플 DB 및 CI 갱신**: `education_policy.db`를 5대 데이터군 포함 **426건 정책 문서 · 16건 동향 보고서**로 갱신하고 WAL 체크포인트 완료; GitHub Actions CI에 전체 24건 백엔드 테스트 및 최신 프론트엔드 의존성 설치 반영
 
 ### Removed
 - `backend/agents/agent_factory.py`, `backend/agents/filter_agent.py` 및 `google-genai` 의존성

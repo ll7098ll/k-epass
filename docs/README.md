@@ -29,8 +29,8 @@
 
 ### 2. 사용 · 개발 · 배포 안내
 - [🧭 사용자 가이드 (`docs/USER_GUIDE.md`)](./USER_GUIDE.md) — Zero API Key 즉시 실행, 3탭 워크스페이스 & `⌘K` 팔레트, 자료 수집 제어 센터, 60fps 지식 연결망 스튜디오, 6대 챕터 보고서 및 FAQ
-- [🛠️ 개발 안내서 (`docs/DEVELOPMENT.md`)](./DEVELOPMENT.md) — 로컬 개발 서버, Mock 파이프라인, 23건 테스트·Oxlint·Vite 빌드 검증, 수집기·키워드 엔진·UI 확장 가이드
-- [🚢 배포 가이드 (`docs/DEPLOYMENT.md`)](./DEPLOYMENT.md) — 단일 포트 운영, Docker 멀티스테이지 빌드, Nginx HTTPS + SSE 리버스 프록시, SQLite WAL 안전 백업·복원
+- [🛠️ 개발 안내서 (`docs/DEVELOPMENT.md`)](./DEVELOPMENT.md) — 로컬 개발 서버, Mock 파이프라인, 24건 테스트·Oxlint·Vite 빌드 검증, 정적 스냅샷 검증, 수집기·키워드 엔진·UI 확장 가이드
+- [🚢 배포 가이드 (`docs/DEPLOYMENT.md`)](./DEPLOYMENT.md) — GitHub Pages 30분 자동 스냅샷 배포, 단일 포트 운영, Docker 멀티스테이지 빌드, Nginx HTTPS + SSE 리버스 프록시, SQLite WAL 안전 백업·복원
 
 ### 3. 프로젝트 거버넌스 및 변경 이력
 - [🤝 기여 가이드 (`CONTRIBUTING.md`)](../CONTRIBUTING.md) — 브랜치·커밋 규칙 및 PR 검증 체크리스트

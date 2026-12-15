@@ -55,7 +55,7 @@ npm run dev
 코드 수정 후 커밋·PR 전에 아래 명령어를 모두 통과하는지 확인하세요.
 
 ```bash
-# 1. 백엔드 Python 문법 검사 및 전체 테스트 (총 23건)
+# 1. 백엔드 Python 문법 검사 및 전체 테스트 (총 24건)
 python -m compileall -q backend
 python -m unittest discover -s backend/tests -v
 pytest backend/tests/test_autosave_and_extended.py -v
@@ -81,6 +81,16 @@ curl -X POST "http://localhost:8000/api/keywords/reindex"
 
 # 워드클라우드·동시출현 연결망·하이브리드 문서 노드 조회
 curl "http://localhost:8000/api/analytics/insights?top_n=60&min_edge=2&include_docs=true"
+```
+
+### 3.3 GitHub Pages 정적 스냅샷 로컬 검증
+```bash
+# 1. 현재 DB 기준 정적 JSON 스냅샷 생성 (frontend/public/data/*.json)
+python backend/export_static_site.py
+
+# 2. 정적 모드 프로덕션 빌드 검증
+cd frontend
+VITE_STATIC_MODE=true VITE_BASE_PATH=/k-epass/ npm run build
 ```
 
 ---
