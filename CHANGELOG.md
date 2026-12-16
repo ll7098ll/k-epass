@@ -6,6 +6,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [3.0.0] - 2026-12-16
+
+### Added
+- **M1 · 검색 · 1차 본문/첨부 공문서 파싱 · 데이터 신뢰도 기반 (v2.1)**
+  - **SQLite FTS5 (`trigram`) 전문 검색 엔진 & 오프셋 페이지네이션 (`backend/database.py`, `backend/main.py`)**: 제목·번역제목·본문·첨부본문·키워드 통합 색인, `AND`/`-제외`/`"구문"` 불리언 검색, `relevance` 정렬, `X-Total-Count` 헤더 및 `include_meta=true` 페이지네이션(`더 보기`), `KEPASS_ENABLE_FTS5` 플래그 지원
+  - **1차 첨부 공문서(HWPX/PDF) 파서 (`backend/parsers/attachment_parser.py`)**: 순수 Python OWPML XML(`.hwpx`) 및 `pypdf`(`.pdf`) 텍스트 추출, SSRF 사설 IP 차단·공식 도메인 화이트리스트·15MB/50MB Zip Bomb 가드레일, 예산(`budget_text`)·시행/마감일(`deadline_date`) 자동 추출, `POST /api/attachments/enrich` 일괄 보강 API
+  - **채널 헬스 모니터링 & 교차 출처 스토리 그룹핑 (`channel_health`, `story_group_id`)**: 42개 채널별 성공률·응답지연·연속 실패 횟수 추적(`GET /api/channels/health`), 7일 유사 제목 스토리 클러스터링, 7개 시도교육청 상세 본문/날짜/첨부 추출 보강, Google News RSS `when:30d`·노이즈 필터·`.go.kr` 변동 파라미터 제거, 영문 출처명 정규화(`US ED`→`미국 교육부 (ED)` 등)
+  - **미연결 기능 전면 복구**: `school_level`·`impact_level` 필터, `trends.signals` 4대 핵심 시그널 카드, 보고서 생성 범위(`region`·`doc_type`·`days_ago`) 및 삭제(`DELETE /api/reports/{id}`), `PolicyCard`/`PolicyDetailModal` 첨부·예산·일정·관련 기사 배지 연결
+- **M2 · 정책 인텔리전스 & 비교 스튜디오 (v2.5)**
+  - **직교 다차원 분류 & 복합 영향도 점수화 (`backend/agents/classifier_agent.py`)**: 권역 축(`scope`: `central`/`regional`/`global`)과 실질 도메인(`secondary_categories`, 해외 문서 80.5% 실질 도메인 매핑) 분리, 0~100 복합 영향도 점수(`impact_score`) 및 산출 사유(`impact_reasons`)
+  - **한·영 교차 브리지 & 급상승 의제(Burst) 엔진 (`backend/agents/keyword_engine.py`)**: 10대 한·영 교육정책 개념 쌍 브리지 엣지, 최근 7일 vs 3주 기준 `burst_z`·`wow_pct`·7일 스파크라인(`burst_keywords`)
+  - **비교·생애주기·유사문서 분석 엔진 (`backend/agents/compare_engine.py`, `CompareStudio.jsx`)**: 17개 기관(교육부+16개 시도교육청) × 11대 정책 확산 히트맵 및 최대 4개 지역 나란히 비교(`/api/analytics/compare/regions`), 국내 vs 해외 동일 주제 대조 보드(`/api/analytics/compare/global`), 5단계 정책 생애주기 타임라인(`/api/analytics/lifecycle`), TF-IDF 코사인 유사 정책 Top K(`/api/documents/{id}/related`), 지식 연결망 PNG 내보내기
+- **M3 · 실무 워크벤치 · 네이티브 공문서 출력 · 워치리스트 · 선택형 Open API (v2.8)**
+  - **네이티브 공문서 내보내기 (`backend/exporters/doc_exporter.py`)**: 순수 Python OWPML `.hwpx` 및 `python-docx` `.docx` 공문서 생성(`GET /api/reports/{id}/export?format=hwpx|docx|md`), 보고서 인라인 편집(`PATCH /api/reports/{id}`), 저장한 자료(`doc_ids`) 맞춤 브리핑 편찬, 보고서 클릭 가능 원문 링크(`[원문](url)`)·직전 기간 대비 증감 표(`prev_documents`)
+  - **SQLite 퍼시스턴트 워크스페이스 (`workspace_collections`, `workspace_bookmarks`)**: 커스텀 폴더·검토 상태(`미확인`/`검토중`/`업무반영`)·메모 CRUD(`/api/workspace/*`), 기존 `localStorage` 북마크 최초 1회 자동 동기화, URL 쿼리 파라미터 딥링크(`?view=&category=&region=&q=&doc=`)
+  - **맞춤 정책 워치리스트 & 일정 캘린더 (`backend/agents/watch_engine.py`, `WatchModal.jsx`)**: 키워드·분야·지역·유형·영향도 알림 규칙 CRUD(`/api/watch/rules`), SSE `watch_alert` 실시간 토스트·브라우저 Web Notification·SSRF 검증 Webhook 발송, 맞춤 RSS 2.0 피드(`GET /api/rss`), 시행·마감 일정 캘린더(`GET /api/calendar`)
+  - **선택형 공공 Open API 스크레이퍼 (`backend/scrapers/open_api_scrapers.py`)**: `OPEN_ASSEMBLY_API_KEY`(열린국회정보 교육위 의안) 및 `LAW_GO_KR_OC`(법제처 입법예고) 키 설정 시 자동 활성화(미설정 시 무오류 건너뜀)
+- **M4 · 선택형 로컬 AI 코파일럿 & MCP 서버 (v3.0)**
+  - **Opt-in 로컬 AI 어댑터 (`backend/agents/llm_adapter.py`, `AiAssistantModal.jsx`)**: 기본 `AI_PROVIDER=none`(Zero API Key · 외부 호출 0건) 완벽 유지, 사용자 설정 시 로컬 Ollama 또는 OpenAI 호환 서버(LM Studio 등)로 원클릭 번역(`/api/ai/translate/{id}`), 4요소 요약(`/api/ai/summarize/{id}`), `[#ID]` 인용 강제 정책 Q&A(`/api/ai/ask`) 및 `Zero-AI 엄격 모드` 토글 제공
+  - **로컬 MCP 서버 (`backend/mcp_server.py`, `docs/MCP_SERVER.md`)**: 외부 SDK 무의존 JSON-RPC 2.0 stdio MCP 서버로 6개 도구(`search_policies`, `get_policy_detail`, `get_burst_trends`, `compare_regions`, `compare_global`, `generate_policy_brief`) 노출
+- **정적 GitHub Pages v3.0 패리티 & 테스트 확충**: `staticApi.js`에 M2~M4 전 기능 클라이언트 구현 반영, 자동화 테스트 **52건 전원 통과**(M1 15건, M2 4건, M3 6건, M4 3건 신규 추가), `build_exe.bat`에 `parsers`/`exporters` 서브모듈 패키징 반영
+
+---
+
 ## [2.0.0] - 2026-12-14
 
 ### Added
@@ -36,7 +60,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 - **Zero API Key 로컬 규칙 기반 아키텍처 전환**: 외부 생성형 AI(`google-genai`, Gemini API, BYOK 헤더/모달/설정 페이지)를 제거하고, 12대 교육정책 영역 분류(`ClassifierAgent`), 원문 발췌, 국가/기관 키워드 태깅(`TranslationAgent`), 6대 챕터(Ⅰ~Ⅵ) 사실 기반 동향 보고서(`ReportAgent`)로 일원화
 - **프론트엔드 빌드 최적화**: React `lazy()` 및 Vite 8 Rolldown 코드 스플리팅(`vendor-react`, `vendor-icons`, 뷰별 청크 분리) 적용, Oxlint 경고 0건 유지
-- **초기 샘플 DB 및 CI 갱신**: `education_policy.db`를 5대 데이터군 포함 **426건 정책 문서 · 16건 동향 보고서**로 갱신하고 WAL 체크포인트 완료; GitHub Actions CI에 전체 24건 백엔드 테스트 및 최신 프론트엔드 의존성 설치 반영
+- **초기 샘플 DB 및 CI 갱신**: `education_policy.db`를 5대 데이터군 포함 **426건 정책 문서 · 16건 동향 보고서**로 갱신하고 WAL 체크포인트 완료; GitHub Actions CI에 전체 23건 백엔드 테스트 및 최신 프론트엔드 의존성 설치 반영
 
 ### Removed
 - `backend/agents/agent_factory.py`, `backend/agents/filter_agent.py` 및 `google-genai` 의존성

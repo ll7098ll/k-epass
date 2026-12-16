@@ -10,9 +10,13 @@ import {
   MapPin,
   Calendar,
   ArrowUpDown,
+  GraduationCap,
+  Sparkles,
+  ChevronDown,
 } from 'lucide-react';
 import PolicyCard from './PolicyCard';
 import { Button } from '../ui/Button';
+import { Badge } from '../ui/Badge';
 import { AppSelect, SearchableSelect } from '../ui/Select';
 import { PolicyCardSkeleton } from '../ui/Skeleton';
 import {
@@ -20,6 +24,7 @@ import {
   DOC_TYPE_OPTIONS,
   DOC_TYPE_LABEL,
   POLICY_REGIONS,
+  SCHOOL_LEVEL_OPTIONS,
   getCategoryLabel,
 } from '../../constants/categories';
 import { cn } from '../../lib/cn';
@@ -34,6 +39,7 @@ const PERIOD_OPTIONS = [
 
 const SORT_OPTIONS = [
   { value: 'latest', label: '최신순' },
+  { value: 'relevance', label: '검색 관련도순' },
   { value: 'importance', label: '주요 정책 우선' },
   { value: 'oldest', label: '오래된순' },
 ];
@@ -41,6 +47,11 @@ const SORT_OPTIONS = [
 export default function PolicyFeedView({
   documents,
   loadingDocs,
+  loadingMoreDocs = false,
+  hasMoreDocs = false,
+  totalDocsCount = 0,
+  fts5Used = false,
+  onLoadMore,
   bookmarks,
   onlyBookmarked,
   setOnlyBookmarked,
@@ -55,6 +66,10 @@ export default function PolicyFeedView({
   setSelectedDocType,
   selectedRegion,
   setSelectedRegion,
+  selectedSchoolLevel = '전체',
+  setSelectedSchoolLevel,
+  selectedImpactLevel = '전체',
+  setSelectedImpactLevel,
   selectedDaysAgo,
   setSelectedDaysAgo,
   sortOrder,
@@ -85,6 +100,12 @@ export default function PolicyFeedView({
       } else {
         list = list.filter((d) => (d.region || '').includes(selectedRegion));
       }
+    }
+    if (selectedSchoolLevel !== '전체') {
+      list = list.filter((d) => d.school_level === selectedSchoolLevel);
+    }
+    if (selectedImpactLevel !== '전체') {
+      list = list.filter((d) => (d.impact_level || 'MEDIUM') === selectedImpactLevel);
     }
     if (selectedDaysAgo) {
       const cutoff = filterNow - selectedDaysAgo * 86400 * 1000;
@@ -120,6 +141,8 @@ export default function PolicyFeedView({
     selectedCategory,
     selectedDocType,
     selectedRegion,
+    selectedSchoolLevel,
+    selectedImpactLevel,
     selectedDaysAgo,
     searchQuery,
     sortOrder,
@@ -167,6 +190,22 @@ export default function PolicyFeedView({
         onRemove: () => setSelectedRegion('전체'),
       });
     }
+    if (selectedSchoolLevel !== '전체' && setSelectedSchoolLevel) {
+      const lvlLabel =
+        SCHOOL_LEVEL_OPTIONS.find((s) => s.value === selectedSchoolLevel)?.label || selectedSchoolLevel;
+      chips.push({
+        id: 'schoolLevel',
+        label: `학교급: ${lvlLabel}`,
+        onRemove: () => setSelectedSchoolLevel('전체'),
+      });
+    }
+    if (selectedImpactLevel !== '전체' && setSelectedImpactLevel) {
+      chips.push({
+        id: 'impactLevel',
+        label: selectedImpactLevel === 'HIGH' ? '주요 정책만 (HIGH)' : `영향도: ${selectedImpactLevel}`,
+        onRemove: () => setSelectedImpactLevel('전체'),
+      });
+    }
     if (selectedDaysAgo) {
       chips.push({
         id: 'days',
@@ -187,12 +226,16 @@ export default function PolicyFeedView({
     selectedCategory,
     selectedDocType,
     selectedRegion,
+    selectedSchoolLevel,
+    selectedImpactLevel,
     selectedDaysAgo,
     onlyBookmarked,
     setSearchQuery,
     setSelectedCategory,
     setSelectedDocType,
     setSelectedRegion,
+    setSelectedSchoolLevel,
+    setSelectedImpactLevel,
     setSelectedDaysAgo,
     setOnlyBookmarked,
   ]);
@@ -266,6 +309,16 @@ export default function PolicyFeedView({
               icon={MapPin}
             />
 
+            {setSelectedSchoolLevel && (
+              <AppSelect
+                value={selectedSchoolLevel}
+                onValueChange={setSelectedSchoolLevel}
+                options={SCHOOL_LEVEL_OPTIONS}
+                ariaLabel="학교급"
+                icon={GraduationCap}
+              />
+            )}
+
             <AppSelect
               value={selectedDaysAgo ? String(selectedDaysAgo) : ''}
               onValueChange={(val) => setSelectedDaysAgo(val ? Number(val) : null)}
@@ -281,6 +334,20 @@ export default function PolicyFeedView({
               ariaLabel="정렬 기준"
               icon={ArrowUpDown}
             />
+
+            {setSelectedImpactLevel && (
+              <Button
+                variant={selectedImpactLevel === 'HIGH' ? 'active' : 'secondary'}
+                size="sm"
+                className="h-8.5"
+                onClick={() =>
+                  setSelectedImpactLevel((v) => (v === 'HIGH' ? '전체' : 'HIGH'))
+                }
+              >
+                <Sparkles size={13} />
+                <span>주요 정책만</span>
+              </Button>
+            )}
 
             <Button
               variant={onlyBookmarked ? 'active' : 'secondary'}
@@ -300,8 +367,28 @@ export default function PolicyFeedView({
 
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-[12.5px] text-[var(--text-muted)] tabular-nums px-1">
-              총 <strong className="font-bold text-[var(--text-primary)]">{visibleDocuments.length}</strong>건
+              {onlyBookmarked ? (
+                <>
+                  총 <strong className="font-bold text-[var(--text-primary)]">{visibleDocuments.length}</strong>건
+                </>
+              ) : (
+                <>
+                  총{' '}
+                  <strong className="font-bold text-[var(--text-primary)]">
+                    {(totalDocsCount || visibleDocuments.length).toLocaleString()}
+                  </strong>
+                  건
+                  {totalDocsCount > visibleDocuments.length && (
+                    <span className="ml-1 text-[11.5px]">({visibleDocuments.length}건 표시)</span>
+                  )}
+                </>
+              )}
             </span>
+            {!onlyBookmarked && fts5Used && searchQuery.trim() && (
+              <Badge variant="accent" size="xs">
+                FTS5 전문검색
+              </Badge>
+            )}
 
             {onlyBookmarked && bookmarks.length > 0 && (
               <Button variant="danger" size="sm" className="h-8.5" onClick={clearAllBookmarks}>
@@ -417,6 +504,25 @@ export default function PolicyFeedView({
               onSearchKeyword={(kw) => setSearchQuery(kw)}
             />
           ))}
+
+          {!onlyBookmarked && hasMoreDocs && onLoadMore && (
+            <div className="mt-2 flex justify-center">
+              <Button
+                variant="secondary"
+                size="md"
+                onClick={onLoadMore}
+                disabled={loadingMoreDocs}
+                className="min-w-[220px]"
+              >
+                <ChevronDown size={15} />
+                <span>
+                  {loadingMoreDocs
+                    ? '정책 자료를 더 불러오는 중...'
+                    : `정책 더 보기 (${Math.max(0, totalDocsCount - visibleDocuments.length).toLocaleString()}건 남음)`}
+                </span>
+              </Button>
+            </div>
+          )}
         </div>
       )}
     </div>

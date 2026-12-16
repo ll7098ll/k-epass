@@ -24,12 +24,13 @@
 
 ### 1. 핵심 설계 및 레퍼런스
 - [🏛️ 시스템 아키텍처 (`ARCHITECTURE.md`)](../ARCHITECTURE.md) — Mermaid 시스템 구조도, 오토세이브·SSE 시퀀스, 디렉토리 구조, SQLite WAL 4테이블 스키마 및 단일 포트 서빙
-- [🧩 REST & SSE API 명세서 (`docs/API.md`)](./API.md) — 14개 FastAPI 엔드포인트, SSE 이벤트 포맷, 요청/응답 JSON 및 cURL 예시
+- [🧩 REST & SSE API 명세서 (`docs/API.md`)](./API.md) — v3.0 FastAPI REST/SSE 엔드포인트, 요청/응답 JSON 및 cURL 예시
+- [🤖 로컬 MCP 서버 가이드 (`docs/MCP_SERVER.md`)](./MCP_SERVER.md) — JSON-RPC 2.0 stdio MCP 서버(6개 도구) 연동 및 CLI 검증 가이드
 - [🌐 42개 수집 채널 레퍼런스 (`docs/SCRAPERS.md`)](./SCRAPERS.md) — 5대 데이터군(공식 보도자료 28 · 국책연구 4 · 교육언론 4 · 정책/입법 3 · 해외/학술 3) 명세 및 수집기 확장 규약
 
 ### 2. 사용 · 개발 · 배포 안내
 - [🧭 사용자 가이드 (`docs/USER_GUIDE.md`)](./USER_GUIDE.md) — Zero API Key 즉시 실행, 3탭 워크스페이스 & `⌘K` 팔레트, 자료 수집 제어 센터, 60fps 지식 연결망 스튜디오, 6대 챕터 보고서 및 FAQ
-- [🛠️ 개발 안내서 (`docs/DEVELOPMENT.md`)](./DEVELOPMENT.md) — 로컬 개발 서버, Mock 파이프라인, 24건 테스트·Oxlint·Vite 빌드 검증, 정적 스냅샷 검증, 수집기·키워드 엔진·UI 확장 가이드
+- [🛠️ 개발 안내서 (`docs/DEVELOPMENT.md`)](./DEVELOPMENT.md) — 로컬 개발 서버, Mock 파이프라인, 52건 테스트·Oxlint·Vite 빌드 검증, 정적 스냅샷 검증, 수집기·키워드 엔진·UI 확장 가이드
 - [🚢 배포 가이드 (`docs/DEPLOYMENT.md`)](./DEPLOYMENT.md) — GitHub Pages 30분 자동 스냅샷 배포, 단일 포트 운영, Docker 멀티스테이지 빌드, Nginx HTTPS + SSE 리버스 프록시, SQLite WAL 안전 백업·복원
 
 ### 3. 프로젝트 거버넌스 및 변경 이력

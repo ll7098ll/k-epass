@@ -55,10 +55,10 @@ npm run dev
 코드 수정 후 커밋·PR 전에 아래 명령어를 모두 통과하는지 확인하세요.
 
 ```bash
-# 1. 백엔드 Python 문법 검사 및 전체 테스트 (총 24건)
+# 1. 백엔드 Python 문법 검사 및 전체 테스트 (총 52건)
 python -m compileall -q backend
 python -m unittest discover -s backend/tests -v
-pytest backend/tests/test_autosave_and_extended.py -v
+pytest backend/tests -v
 
 # 2. 프론트엔드 정적 분석 (Oxlint) 및 프로덕션 빌드 (Vite 8)
 cd frontend

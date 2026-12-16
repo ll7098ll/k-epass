@@ -48,8 +48,9 @@ build/
 release/
 *.spec
 
-# Logs
+# Logs & DB backups
 logs/
+backups/
 *.log
 
 # IDE & OS metadata

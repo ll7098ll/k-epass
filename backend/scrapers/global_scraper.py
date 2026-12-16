@@ -1,10 +1,12 @@
 import xml.etree.ElementTree as ET
+import urllib.parse
 import requests
 import datetime
 import urllib3
 import re
 from bs4 import BeautifulSoup
 from scrapers.base_scraper import BaseScraper
+from scrapers.extended_scrapers import is_noisy_rss_item
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
@@ -96,9 +98,11 @@ class GlobalGovScraper(BaseScraper):
             return self.fail(f"Atom 오류: {e}")
 
     def _fetch_rss_query(self) -> list[dict]:
-        """Google News RSS 기반 글로벌 교육기관 실시간 보도자료 수집"""
+        """Google News RSS 기반 글로벌 교육기관 실시간 보도자료 수집 (최근 30일 제한 + 노이즈 필터)"""
         query = self.source_info.get("query", "education policy")
-        url = f"https://news.google.com/rss/search?q={query}&hl=en&gl=US&ceid=US:en"
+        dated_query = query if "when:" in query else f"{query} when:30d"
+        encoded_q = urllib.parse.quote(dated_query)
+        url = f"https://news.google.com/rss/search?q={encoded_q}&hl=en&gl=US&ceid=US:en"
         posts = []
         try:
             r = requests.get(url, headers=HEADERS, verify=False, timeout=8)
@@ -108,7 +112,7 @@ class GlobalGovScraper(BaseScraper):
             root = ET.fromstring(r.content)
             items = root.findall('.//item')
 
-            for item in items[:2]:  # 각 국가별 최신 2건씩 알차게 수집
+            for item in items[:6]:  # 노이즈 필터링 고려해 6건 중 최신 2건 추출
                 title_elem = item.find('title')
                 link_elem = item.find('link')
                 pub_date_elem = item.find('pubDate')
@@ -124,6 +128,9 @@ class GlobalGovScraper(BaseScraper):
                         published_at = datetime.datetime.strptime(pub_date_elem.text, "%a, %d %b %Y %H:%M:%S %Z")
                     except Exception:
                         pass
+
+                if not link or is_noisy_rss_item(title, self.source_name, published_at):
+                    continue
 
                 content = ""
                 if desc_elem is not None and desc_elem.text:
@@ -141,6 +148,8 @@ class GlobalGovScraper(BaseScraper):
                     "region": self.region,
                     "department": f"{self.source_info['country']} 교육당국"
                 })
+                if len(posts) >= 2:
+                    break
 
             return posts or self.fail("RSS 피드에 항목 없음")
         except Exception as e:

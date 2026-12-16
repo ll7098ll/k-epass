@@ -10,6 +10,61 @@ const cache = {
 };
 
 let sessionReports = [];
+const editedReportsMap = new Map();
+const deletedReportIds = new Set();
+
+const STATIC_WS_COLLECTIONS_KEY = 'kepass_static_collections';
+const STATIC_WS_BOOKMARKS_KEY = 'kepass_static_bookmarks';
+const STATIC_WATCH_RULES_KEY = 'kepass_static_watch_rules';
+
+const DEFAULT_STATIC_COLLECTIONS = [
+  { id: 1, name: '기본 보관함', color: '#2563eb', description: '저장한 주요 교육정책 자료' },
+  { id: 2, name: '중점 검토', color: '#d97706', description: '실무 검토·보고서 인용 후보' },
+  { id: 3, name: '업무 반영', color: '#16a34a', description: '학교·기관 업무 반영 완료' },
+];
+
+const REGION_ORDER_STATIC = [
+  '전국/중앙', '서울', '경기', '인천', '부산', '대구', '울산', '대전', '세종',
+  '강원', '충북', '충남', '전북', '광주·전남', '경북', '경남', '제주',
+];
+
+const SUBSTANTIVE_CATEGORIES_STATIC = [
+  'AI/디지털 교육',
+  '대입·수능·평가',
+  '교육과정·수업',
+  '고등교육·대학',
+  '진로·직업·평생',
+  '유아·돌봄·복지',
+  '특수·다문화·포용',
+  '교원·연수·인사',
+  '교권/안전',
+  '교육행정·재정·자치',
+  '초중등교육',
+];
+
+const CROSS_LINGUAL_CONCEPTS_STATIC = [
+  { domestic_term: 'AI·디지털', global_term: 'AI / EdTech', ko: ['AI', '인공지능', '에듀테크', '디지털', '교과서'], en: ['AI', 'Artificial Intelligence', 'EdTech', 'Digital', 'Technology'] },
+  { domestic_term: '교원 정책', global_term: 'Teacher Workforce', ko: ['교원', '교사', '교권', '연수'], en: ['Teacher', 'Teaching', 'Educator', 'Workforce'] },
+  { domestic_term: '고등·대학', global_term: 'Higher Education', ko: ['대학', '입시', '고등교육', '글로컬'], en: ['Higher Education', 'University', 'College', 'Admissions'] },
+  { domestic_term: '유아·돌봄', global_term: 'Early Childhood', ko: ['유보통합', '늘봄학교', '유치원', '돌봄'], en: ['Early Childhood', 'Childcare', 'Early Years', 'Preschool'] },
+  { domestic_term: '교육재정', global_term: 'Funding / Grant', ko: ['예산', '장학금', '재정', '지원'], en: ['Funding', 'Grant', 'Budget', 'Financial Aid'] },
+  { domestic_term: '정서·안전', global_term: 'Student Wellbeing', ko: ['마음건강', '학교폭력', '안전', '상담'], en: ['Mental Health', 'Wellbeing', 'Safety', 'Student Support'] },
+];
+
+function readJsonStorage(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJsonStorage(key, val) {
+  try {
+    localStorage.setItem(key, JSON.stringify(val));
+  } catch {}
+}
 
 const DOC_TYPE_LABELS = {
   press: '보도자료',
@@ -19,10 +74,10 @@ const DOC_TYPE_LABELS = {
   academic: '해외·학술',
 };
 
-function makeJsonResponse(data, status = 200) {
+function makeJsonResponse(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { 'Content-Type': 'application/json; charset=utf-8' },
+    headers: { 'Content-Type': 'application/json; charset=utf-8', ...extraHeaders },
   });
 }
 
@@ -62,13 +117,40 @@ function splitKeywords(raw) {
   return out;
 }
 
+function parseStaticSearch(raw) {
+  const positives = [];
+  const negatives = [];
+  if (!raw) return { positives, negatives };
+  const regex = /(-?)"([^"]+)"|(-?\S+)/g;
+  let m;
+  while ((m = regex.exec(raw.trim())) !== null) {
+    let neg = false;
+    let term = '';
+    if (m[2] !== undefined) {
+      neg = m[1] === '-';
+      term = m[2].trim().toLowerCase();
+    } else {
+      const tok = (m[3] || '').trim();
+      if (tok.toUpperCase() === 'AND' || tok.toUpperCase() === 'OR') continue;
+      neg = tok.startsWith('-') && tok.length > 1;
+      term = (neg ? tok.slice(1) : tok).toLowerCase();
+    }
+    if (!term) continue;
+    if (neg) negatives.push(term);
+    else positives.push(term);
+  }
+  return { positives, negatives };
+}
+
 function filterDocuments(allDocs, params) {
   const category = params.get('category');
   const docType = params.get('doc_type');
   const region = params.get('region');
   const schoolLevel = params.get('school_level');
+  const impactLevel = params.get('impact_level');
   const daysAgo = Number(params.get('days_ago')) || 0;
-  const search = (params.get('search') || '').trim().toLowerCase();
+  const search = (params.get('search') || '').trim();
+  const { positives, negatives } = parseStaticSearch(search);
 
   let cutoffMs = 0;
   if (daysAgo > 0) {
@@ -91,10 +173,15 @@ function filterDocuments(allDocs, params) {
       }
     }
     if (schoolLevel && schoolLevel !== '전체' && doc.school_level !== schoolLevel) return false;
+    if (impactLevel && impactLevel !== '전체' && (doc.impact_level || 'MEDIUM') !== impactLevel.toUpperCase()) return false;
     if (cutoffMs > 0 && parseDateMs(doc.published_at) < cutoffMs) return false;
-    if (search) {
-      const fields = [doc.title, doc.translated_title, doc.content, doc.keywords, doc.source_name];
-      if (!fields.some((f) => f && String(f).toLowerCase().includes(search))) return false;
+    if (positives.length > 0 || negatives.length > 0) {
+      const hay = [doc.title, doc.translated_title, doc.content, doc.attachment_text, doc.keywords, doc.source_name]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      if (!positives.every((t) => hay.includes(t))) return false;
+      if (negatives.some((t) => hay.includes(t))) return false;
     }
     return true;
   });
@@ -253,6 +340,7 @@ function computeClientInsights(docs, topN, minEdge, includeDocs) {
       first_seen: dates[0] || '',
       last_seen: dates[dates.length - 1] || '',
       doc_ids: e.docs.map((d) => d.id),
+      sample_docs: e.docs.slice(0, 5).map(summarizeDocRef),
       top_docs: e.docs.slice(0, 5).map(summarizeDocRef),
     };
   });
@@ -395,6 +483,42 @@ function computeClientInsights(docs, topN, minEdge, includeDocs) {
     .slice(0, 8)
     .map(summarizeDocRef);
 
+  const recent7dCutoff = latestMs - 7 * 86400 * 1000;
+  const baselineCutoff = latestMs - 28 * 86400 * 1000;
+  const burstKeywords = nodes
+    .map((n) => {
+      const kdocs = kwDocs.get(n.label) || [];
+      const r7 = kdocs.filter((d) => parseDateMs(d.published_at) >= recent7dCutoff).length;
+      const baseTotal = kdocs.filter((d) => {
+        const t = parseDateMs(d.published_at);
+        return t >= baselineCutoff && t < recent7dCutoff;
+      }).length;
+      const baseWeekly = Number((baseTotal / 3).toFixed(2));
+      const wowPct = baseWeekly > 0 ? Math.round(((r7 - baseWeekly) / baseWeekly) * 100) : r7 > 0 ? 100 : 0;
+      const burstZ = Number(((r7 - baseWeekly) / Math.sqrt(Math.max(baseWeekly, 0.5))).toFixed(2));
+      const sparkline = [6, 5, 4, 3, 2, 1, 0].map((dIdx) => {
+        const dayStart = latestMs - (dIdx + 1) * 86400 * 1000;
+        const dayEnd = latestMs - dIdx * 86400 * 1000;
+        return kdocs.filter((d) => {
+          const t = parseDateMs(d.published_at);
+          return t >= dayStart && t < dayEnd;
+        }).length;
+      });
+      return {
+        keyword: n.label,
+        category: n.category,
+        count: n.count,
+        recent_7d: r7,
+        baseline_weekly: baseWeekly,
+        wow_pct: wowPct,
+        burst_z: burstZ,
+        momentum: burstZ >= 1.5 ? 'surging' : burstZ >= 0.4 ? 'rising' : burstZ <= -0.8 ? 'cooling' : 'steady',
+        sparkline,
+      };
+    })
+    .sort((a, b) => b.burst_z - a.burst_z || b.recent_7d - a.recent_7d)
+    .slice(0, 10);
+
   const topCat = catDist[0];
   const topKw = nodes[0];
   const topEdge = edges[0];
@@ -466,35 +590,342 @@ function computeClientInsights(docs, topN, minEdge, includeDocs) {
     regional_top: regTop,
     timeline,
     high_impact_docs: highImpactDocs,
+    burst_keywords: burstKeywords,
     generated_at: nowIso,
   };
 }
 
-function generateStaticReport(allDocs, theme, daysAgo, docType) {
-  let docs = allDocs;
-  if (docType && docType !== '전체') {
-    docs = docs.filter((d) => (d.doc_type || 'press') === docType);
+function normalizeRegionStatic(reg) {
+  const s = String(reg || '').trim();
+  if (!s || s.startsWith('해외') || s.startsWith('국제기구')) return null;
+  if (s.includes('광주') || s.includes('전남')) return '광주·전남';
+  if (s.includes('전국') || s.includes('중앙')) return '전국/중앙';
+  for (const r of REGION_ORDER_STATIC) {
+    if (r !== '전국/중앙' && r !== '광주·전남' && s.startsWith(r)) return r;
   }
+  return null;
+}
+
+function getDocDomainsStatic(doc) {
+  const out = [];
+  if (doc.category && SUBSTANTIVE_CATEGORIES_STATIC.includes(doc.category)) out.push(doc.category);
+  if (doc.secondary_categories) {
+    for (const part of String(doc.secondary_categories).split(',')) {
+      const c = part.trim();
+      if (SUBSTANTIVE_CATEGORIES_STATIC.includes(c) && !out.includes(c)) out.push(c);
+    }
+  }
+  return out;
+}
+
+function buildStaticRegionalCompare(allDocs, selectedRegions, keyword, daysAgo) {
+  let docs = allDocs;
   if (daysAgo > 0) {
-    const latestMs = docs.reduce((mx, d) => Math.max(mx, parseDateMs(d.published_at)), 0) || Date.now();
+    const latestMs = allDocs.reduce((mx, d) => Math.max(mx, parseDateMs(d.published_at)), 0) || Date.now();
     const cutoff = Math.max(Date.now(), latestMs) - daysAgo * 86400 * 1000;
     docs = docs.filter((d) => parseDateMs(d.published_at) >= cutoff);
   }
-  if (theme && theme !== '전체 종합') {
-    const q = theme.toLowerCase();
+  const kwFilter = (keyword || '').trim().toLowerCase();
+  if (kwFilter) {
     docs = docs.filter((d) =>
-      [d.category, d.title, d.keywords].some((f) => f && String(f).toLowerCase().includes(q))
+      [d.title, d.translated_title, d.keywords, d.content].filter(Boolean).join(' ').toLowerCase().includes(kwFilter)
     );
   }
-  docs = docs.slice(0, 150);
-  if (docs.length < 5) docs = allDocs.slice(0, 100);
+  const regionDocs = new Map();
+  REGION_ORDER_STATIC.forEach((r) => regionDocs.set(r, []));
+  for (const d of docs) {
+    const r = normalizeRegionStatic(d.region);
+    if (r) regionDocs.get(r).push(d);
+  }
+  let maxCell = 1;
+  const heatmap = REGION_ORDER_STATIC.map((r) => {
+    const rdocs = regionDocs.get(r) || [];
+    const counts = new Map(SUBSTANTIVE_CATEGORIES_STATIC.map((dom) => [dom, 0]));
+    for (const d of rdocs) {
+      for (const dom of getDocDomainsStatic(d)) {
+        const next = (counts.get(dom) || 0) + 1;
+        counts.set(dom, next);
+        if (next > maxCell) maxCell = next;
+      }
+    }
+    return {
+      region: r,
+      total: rdocs.length,
+      cells: SUBSTANTIVE_CATEGORIES_STATIC.map((dom) => ({ domain: dom, count: counts.get(dom) || 0 })),
+    };
+  });
+
+  const activeTargets =
+    selectedRegions.length > 0
+      ? selectedRegions.filter((r) => REGION_ORDER_STATIC.includes(r)).slice(0, 4)
+      : ['서울', '경기', '부산', '경북'];
+
+  const sideBySide = activeTargets.map((r) => {
+    const rdocs = regionDocs.get(r) || [];
+    const kwCounts = new Map();
+    for (const d of rdocs) {
+      for (const kw of splitKeywords(d.keywords)) kwCounts.set(kw, (kwCounts.get(kw) || 0) + 1);
+    }
+    return {
+      region: r,
+      total_count: rdocs.length,
+      high_impact_count: rdocs.filter((d) => d.impact_level === 'HIGH').length,
+      top_keywords: [...kwCounts.entries()]
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 8)
+        .map(([k, count]) => ({ keyword: k, count })),
+      latest_docs: rdocs.slice(0, 6).map(summarizeDocRef),
+    };
+  });
+
+  return {
+    domains: SUBSTANTIVE_CATEGORIES_STATIC,
+    heatmap,
+    max_cell: maxCell,
+    side_by_side: sideBySide,
+  };
+}
+
+function buildStaticGlobalCompare(allDocs, domain, daysAgo) {
+  let docs = allDocs;
+  if (daysAgo > 0) {
+    const latestMs = allDocs.reduce((mx, d) => Math.max(mx, parseDateMs(d.published_at)), 0) || Date.now();
+    const cutoff = Math.max(Date.now(), latestMs) - daysAgo * 86400 * 1000;
+    docs = docs.filter((d) => parseDateMs(d.published_at) >= cutoff);
+  }
+  const domestic = docs.filter((d) => d.lang === 'ko' && !(d.region || '').startsWith('해외') && !(d.region || '').startsWith('국제기구'));
+  const international = docs.filter((d) => d.lang !== 'ko' || (d.region || '').startsWith('해외') || (d.region || '').startsWith('국제기구'));
+
+  const domainOverview = SUBSTANTIVE_CATEGORIES_STATIC.map((dom) => ({
+    domain: dom,
+    domestic_count: domestic.filter((d) => getDocDomainsStatic(d).includes(dom)).length,
+    global_count: international.filter((d) => getDocDomainsStatic(d).includes(dom)).length,
+  }));
+
+  const activeDomain =
+    domain && SUBSTANTIVE_CATEGORIES_STATIC.includes(domain) ? domain : SUBSTANTIVE_CATEGORIES_STATIC[1];
+
+  const domFiltered = domestic.filter((d) => getDocDomainsStatic(d).includes(activeDomain));
+  const intlFiltered = international.filter((d) => getDocDomainsStatic(d).includes(activeDomain));
+
+  const kwTop = (list) => {
+    const m = new Map();
+    for (const d of list) {
+      for (const kw of splitKeywords(d.keywords)) m.set(kw, (m.get(kw) || 0) + 1);
+    }
+    return [...m.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 10)
+      .map(([keyword, count]) => ({ keyword, count }));
+  };
+
+  const countryMap = new Map();
+  for (const d of intlFiltered) {
+    const r = d.region || '해외/국제';
+    countryMap.set(r, (countryMap.get(r) || 0) + 1);
+  }
+
+  const sharedConcepts = CROSS_LINGUAL_CONCEPTS_STATIC.map((c) => {
+    const dCnt = domestic.filter((d) => {
+      const hay = `${d.title || ''} ${d.keywords || ''}`.toLowerCase();
+      return c.ko.some((k) => hay.includes(k.toLowerCase()));
+    }).length;
+    const iCnt = international.filter((d) => {
+      const hay = `${d.title || ''} ${d.keywords || ''}`.toLowerCase();
+      return c.en.some((k) => hay.includes(k.toLowerCase()));
+    }).length;
+    return {
+      domestic_term: c.domestic_term,
+      global_term: c.global_term,
+      domestic_count: dCnt,
+      global_count: iCnt,
+    };
+  }).filter((c) => c.domestic_count + c.global_count > 0);
+
+  return {
+    active_domain: activeDomain,
+    domain_overview: domainOverview,
+    domestic: {
+      count: domFiltered.length,
+      top_keywords: kwTop(domFiltered),
+      highlights: domFiltered.slice(0, 8).map(summarizeDocRef),
+    },
+    global: {
+      count: intlFiltered.length,
+      top_keywords: kwTop(intlFiltered),
+      countries: [...countryMap.entries()]
+        .sort((a, b) => b[1] - a[1])
+        .map(([region, count]) => ({ region, count })),
+      highlights: intlFiltered.slice(0, 8).map(summarizeDocRef),
+    },
+    shared_concepts: sharedConcepts,
+  };
+}
+
+function buildStaticLifecycle(allDocs, keyword, category, daysAgo) {
+  let docs = allDocs;
+  if (daysAgo > 0) {
+    const latestMs = allDocs.reduce((mx, d) => Math.max(mx, parseDateMs(d.published_at)), 0) || Date.now();
+    const cutoff = Math.max(Date.now(), latestMs) - daysAgo * 86400 * 1000;
+    docs = docs.filter((d) => parseDateMs(d.published_at) >= cutoff);
+  }
+  if (category && category !== '전체') {
+    docs = docs.filter((d) => d.category === category);
+  }
+  const kw = (keyword || '').trim().toLowerCase();
+  if (kw) {
+    docs = docs.filter((d) =>
+      [d.title, d.translated_title, d.keywords, d.content].filter(Boolean).join(' ').toLowerCase().includes(kw)
+    );
+  }
+  const laneDefs = [
+    { id: 'academic', step: 1, label: '학술·선행연구' },
+    { id: 'research', step: 2, label: '국책연구' },
+    { id: 'legislation', step: 3, label: '입법·법령' },
+    { id: 'press', step: 4, label: '중앙·시도 발표' },
+    { id: 'media', step: 5, label: '교육언론 반응' },
+  ];
+  const buckets = new Map(laneDefs.map((l) => [l.id, []]));
+  const sorted = [...docs].sort((a, b) => parseDateMs(b.published_at) - parseDateMs(a.published_at));
+  for (const d of sorted) {
+    const dt = d.doc_type || 'press';
+    const key = buckets.has(dt) ? dt : 'press';
+    buckets.get(key).push(d);
+  }
+  const lanes = laneDefs.map((l) => {
+    const list = buckets.get(l.id) || [];
+    const dates = list.map((d) => toDateStr(d.published_at)).filter(Boolean).sort();
+    return {
+      ...l,
+      count: list.length,
+      first_date: dates[0] || null,
+      last_date: dates[dates.length - 1] || null,
+      docs: list.slice(0, 10).map(summarizeDocRef),
+    };
+  });
+  return {
+    keyword: keyword || null,
+    category: category || '전체',
+    total_matched: docs.length,
+    lanes,
+  };
+}
+
+function findStaticRelated(allDocs, targetDoc, topK = 5) {
+  const targetKws = new Set(splitKeywords(targetDoc.keywords));
+  const scored = [];
+  for (const d of allDocs) {
+    if (d.id === targetDoc.id) continue;
+    const dKws = splitKeywords(d.keywords);
+    const shared = dKws.filter((k) => targetKws.has(k));
+    const unionSize = new Set([...targetKws, ...dKws]).size || 1;
+    let score = shared.length / unionSize;
+    if (d.category && d.category === targetDoc.category) score += 0.15;
+    if (d.region && d.region === targetDoc.region) score += 0.08;
+    if (score > 0.1) {
+      scored.push({
+        ...summarizeDocRef(d),
+        similarity: Number(Math.min(0.99, score).toFixed(2)),
+        shared_keywords: shared.slice(0, 4),
+      });
+    }
+  }
+  scored.sort((a, b) => b.similarity - a.similarity || parseDateMs(b.published_at) - parseDateMs(a.published_at));
+  return { doc_id: targetDoc.id, related: scored.slice(0, topK) };
+}
+
+function buildStaticCalendar(allDocs) {
+  const events = [];
+  let deadlineCount = 0;
+  for (const d of allDocs) {
+    if (d.deadline_date) {
+      deadlineCount += 1;
+      events.push({
+        doc_id: d.id,
+        date: d.deadline_date,
+        kind: 'deadline',
+        label: '시행·마감',
+        title: d.translated_title || d.title,
+        source_name: d.source_name,
+        region: d.region,
+        category: d.category,
+        budget_text: d.budget_text || null,
+      });
+    } else if (d.doc_type === 'legislation' && d.published_at) {
+      events.push({
+        doc_id: d.id,
+        date: toDateStr(d.published_at),
+        kind: 'legislation',
+        label: '입법·법령',
+        title: d.translated_title || d.title,
+        source_name: d.source_name,
+        region: d.region,
+        category: d.category,
+        budget_text: d.budget_text || null,
+      });
+    } else if (d.impact_level === 'HIGH' && d.published_at) {
+      events.push({
+        doc_id: d.id,
+        date: toDateStr(d.published_at),
+        kind: 'milestone',
+        label: '주요 발표',
+        title: d.translated_title || d.title,
+        source_name: d.source_name,
+        region: d.region,
+        category: d.category,
+        budget_text: d.budget_text || null,
+      });
+    }
+  }
+  events.sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  return { deadline_count: deadlineCount, total: events.length, events: events.slice(0, 60) };
+}
+
+function generateStaticReport(allDocs, theme, daysAgo, docType, region = null, schoolLevel = null, explicitDocIds = null) {
+  let docs = allDocs;
+  if (Array.isArray(explicitDocIds) && explicitDocIds.length > 0) {
+    const idSet = new Set(explicitDocIds);
+    docs = allDocs.filter((d) => idSet.has(d.id));
+  } else {
+    if (docType && docType !== '전체') {
+      docs = docs.filter((d) => (d.doc_type || 'press') === docType);
+    }
+    if (region && region !== '전체') {
+      if (region === '해외') {
+        docs = docs.filter((d) => (d.region || '').startsWith('해외') || (d.region || '').startsWith('국제기구'));
+      } else {
+        docs = docs.filter((d) => (d.region || '').includes(region));
+      }
+    }
+    if (schoolLevel && schoolLevel !== '전체') {
+      docs = docs.filter((d) => d.school_level === schoolLevel);
+    }
+    if (daysAgo > 0) {
+      const latestMs = docs.reduce((mx, d) => Math.max(mx, parseDateMs(d.published_at)), 0) || Date.now();
+      const cutoff = Math.max(Date.now(), latestMs) - daysAgo * 86400 * 1000;
+      docs = docs.filter((d) => parseDateMs(d.published_at) >= cutoff);
+    }
+    if (theme && theme !== '전체 종합') {
+      const q = theme.toLowerCase();
+      docs = docs.filter((d) =>
+        [d.category, d.secondary_categories, d.title, d.keywords].some((f) => f && String(f).toLowerCase().includes(q))
+      );
+    }
+    docs = docs.slice(0, 150);
+    if (docs.length < 5) docs = allDocs.slice(0, 100);
+  }
 
   const landscape = computeClientInsights(docs, 30, 2, false);
   const todayIso = new Date().toISOString().slice(0, 10);
   const [y, m, d] = todayIso.split('-');
   const todayKr = `${y}년 ${m}월 ${d}일`;
-  const periodLabel = daysAgo > 0 ? ` · 최근 ${daysAgo}일` : '';
-  const themeLabel = `${theme || '전체 종합'}${periodLabel}`;
+  const suffixes = [];
+  if (region && region !== '전체') suffixes.push(region);
+  if (docType && docType !== '전체') suffixes.push(DOC_TYPE_LABELS[docType] || docType);
+  if (schoolLevel && schoolLevel !== '전체') suffixes.push(schoolLevel);
+  if (daysAgo > 0) suffixes.push(`최근 ${daysAgo}일`);
+  const scopeSuffix = suffixes.length > 0 ? ` · ${suffixes.join(' / ')}` : '';
+  const themeLabel = `${theme || '전체 종합'}${scopeSuffix}`;
 
   const domestic = [];
   const international = [];
@@ -610,8 +1041,35 @@ export async function staticApiFetch(path, options = {}) {
     const allDocs = await loadJson('documents', 'documents.json');
     const filtered = filterDocuments(allDocs, params);
     const sorted = sortDocuments(filtered, params.get('sort_by') || 'latest');
+    const offset = Math.max(0, Number(params.get('offset')) || 0);
     const limit = Math.max(1, Math.min(200, Number(params.get('limit')) || 50));
-    return makeJsonResponse(sorted.slice(0, limit));
+    const sliced = sorted.slice(offset, offset + limit);
+    const headers = { 'X-Total-Count': String(sorted.length) };
+    if (params.get('include_meta') === 'true') {
+      return makeJsonResponse(
+        {
+          items: sliced,
+          total: sorted.length,
+          offset,
+          limit,
+          has_more: offset + sliced.length < sorted.length,
+          fts5_used: false,
+        },
+        200,
+        headers
+      );
+    }
+    return makeJsonResponse(sliced, 200, headers);
+  }
+
+  const relatedMatch = pathname.match(/^\/api\/documents\/(\d+)\/related$/);
+  if (relatedMatch) {
+    const id = Number(relatedMatch[1]);
+    const topK = Math.max(1, Math.min(12, Number(params.get('top_k')) || 5));
+    const allDocs = await loadJson('documents', 'documents.json');
+    const found = allDocs.find((d) => d.id === id);
+    if (!found) return makeJsonResponse({ doc_id: id, related: [] });
+    return makeJsonResponse(findStaticRelated(allDocs, found, topK));
   }
 
   const docMatch = pathname.match(/^\/api\/documents\/(\d+)$/);
@@ -619,7 +1077,50 @@ export async function staticApiFetch(path, options = {}) {
     const id = Number(docMatch[1]);
     const allDocs = await loadJson('documents', 'documents.json');
     const found = allDocs.find((d) => d.id === id);
-    return found ? makeJsonResponse(found) : makeJsonResponse({ detail: 'Document not found' }, 404);
+    if (!found) return makeJsonResponse({ detail: 'Document not found' }, 404);
+    const peers = found.story_group_id
+      ? allDocs
+          .filter((d) => d.story_group_id === found.story_group_id && d.id !== found.id)
+          .slice(0, 5)
+          .map((p) => ({
+            id: p.id,
+            title: p.translated_title || p.title,
+            source_name: p.source_name,
+            doc_type: p.doc_type || 'press',
+            published_at: p.published_at,
+            url: p.url,
+          }))
+      : [];
+    return makeJsonResponse({ ...found, related_story_docs: peers });
+  }
+
+  if (pathname === '/api/analytics/compare/regions') {
+    const allDocs = await loadJson('documents', 'documents.json');
+    const rawRegions = params.get('regions') || '';
+    const selectedRegions = rawRegions ? rawRegions.split(',').map((s) => s.trim()).filter(Boolean) : [];
+    const keyword = params.get('keyword') || '';
+    const daysAgo = Number(params.get('days_ago')) || 0;
+    return makeJsonResponse(buildStaticRegionalCompare(allDocs, selectedRegions, keyword, daysAgo));
+  }
+
+  if (pathname === '/api/analytics/compare/global') {
+    const allDocs = await loadJson('documents', 'documents.json');
+    const domain = params.get('domain') || params.get('topic') || '';
+    const daysAgo = Number(params.get('days_ago')) || 0;
+    return makeJsonResponse(buildStaticGlobalCompare(allDocs, domain, daysAgo));
+  }
+
+  if (pathname === '/api/analytics/lifecycle') {
+    const allDocs = await loadJson('documents', 'documents.json');
+    const keyword = params.get('keyword') || '';
+    const category = params.get('category') || '전체';
+    const daysAgo = Number(params.get('days_ago')) || 0;
+    return makeJsonResponse(buildStaticLifecycle(allDocs, keyword, category, daysAgo));
+  }
+
+  if (pathname === '/api/calendar') {
+    const allDocs = await loadJson('documents', 'documents.json');
+    return makeJsonResponse(buildStaticCalendar(allDocs));
   }
 
   if (pathname === '/api/analytics/insights') {
@@ -628,6 +1129,7 @@ export async function staticApiFetch(path, options = {}) {
         (params.get('doc_type') && params.get('doc_type') !== '전체') ||
         (params.get('region') && params.get('region') !== '전체') ||
         (params.get('school_level') && params.get('school_level') !== '전체') ||
+        (params.get('impact_level') && params.get('impact_level') !== '전체') ||
         Number(params.get('days_ago')) > 0 ||
         (params.get('search') || '').trim()
     );
@@ -649,15 +1151,43 @@ export async function staticApiFetch(path, options = {}) {
 
   if (pathname === '/api/reports' && method === 'GET') {
     const baseReports = await loadJson('reports', 'reports.json');
-    return makeJsonResponse([...sessionReports, ...baseReports]);
+    const visible = [...sessionReports, ...baseReports]
+      .filter((r) => !deletedReportIds.has(r.id))
+      .map((r) => editedReportsMap.get(r.id) || r);
+    return makeJsonResponse(visible);
   }
 
   const reportMatch = pathname.match(/^\/api\/reports\/(\d+)$/);
   if (reportMatch && method === 'GET') {
     const id = Number(reportMatch[1]);
+    if (deletedReportIds.has(id)) return makeJsonResponse({ detail: 'Report not found' }, 404);
     const baseReports = await loadJson('reports', 'reports.json');
-    const found = [...sessionReports, ...baseReports].find((r) => r.id === id);
+    const found = editedReportsMap.get(id) || [...sessionReports, ...baseReports].find((r) => r.id === id);
     return found ? makeJsonResponse(found) : makeJsonResponse({ detail: 'Report not found' }, 404);
+  }
+
+  if (reportMatch && method === 'PATCH') {
+    const id = Number(reportMatch[1]);
+    const body = options.body ? JSON.parse(options.body) : {};
+    const baseReports = await loadJson('reports', 'reports.json');
+    const found = editedReportsMap.get(id) || [...sessionReports, ...baseReports].find((r) => r.id === id);
+    if (!found) return makeJsonResponse({ detail: 'Report not found' }, 404);
+    const updated = {
+      ...found,
+      title: body.title !== undefined ? body.title : found.title,
+      content: body.content !== undefined ? body.content : found.content,
+    };
+    editedReportsMap.set(id, updated);
+    sessionReports = sessionReports.map((r) => (r.id === id ? updated : r));
+    return makeJsonResponse(updated);
+  }
+
+  if (reportMatch && method === 'DELETE') {
+    const id = Number(reportMatch[1]);
+    deletedReportIds.add(id);
+    editedReportsMap.delete(id);
+    sessionReports = sessionReports.filter((r) => r.id !== id);
+    return makeJsonResponse({ deleted: true, id });
   }
 
   if (pathname === '/api/reports/generate' && method === 'POST') {
@@ -665,8 +1195,146 @@ export async function staticApiFetch(path, options = {}) {
     const theme = params.get('theme') || '전체 종합';
     const daysAgo = Number(params.get('days_ago')) || 0;
     const docType = params.get('doc_type') || null;
-    const created = generateStaticReport(allDocs, theme, daysAgo, docType);
+    const region = params.get('region') || null;
+    const schoolLevel = params.get('school_level') || null;
+    const rawIds = params.get('doc_ids') || '';
+    const explicitIds = rawIds
+      ? rawIds
+          .split(',')
+          .map((x) => Number(x.trim()))
+          .filter((n) => Number.isFinite(n) && n > 0)
+      : null;
+    const created = generateStaticReport(allDocs, theme, daysAgo, docType, region, schoolLevel, explicitIds);
     return makeJsonResponse(created);
+  }
+
+  // Workspace endpoints (localStorage backed in static mode)
+  if (pathname === '/api/workspace/collections' && method === 'GET') {
+    const cols = readJsonStorage(STATIC_WS_COLLECTIONS_KEY, DEFAULT_STATIC_COLLECTIONS);
+    return makeJsonResponse(cols);
+  }
+
+  if (pathname === '/api/workspace/bookmarks' && method === 'GET') {
+    const bms = readJsonStorage(STATIC_WS_BOOKMARKS_KEY, []);
+    return makeJsonResponse(bms);
+  }
+
+  if (pathname === '/api/workspace/bookmarks' && method === 'POST') {
+    const body = options.body ? JSON.parse(options.body) : {};
+    const allDocs = await loadJson('documents', 'documents.json');
+    const doc = allDocs.find((d) => d.id === Number(body.doc_id));
+    if (!doc) return makeJsonResponse({ detail: 'Document not found' }, 404);
+    const list = readJsonStorage(STATIC_WS_BOOKMARKS_KEY, []);
+    const existingIdx = list.findIndex((x) => x.id === Number(body.doc_id));
+    const entry = {
+      ...doc,
+      workspace: {
+        bookmark_id: existingIdx >= 0 ? list[existingIdx].workspace?.bookmark_id || Date.now() : Date.now(),
+        collection_id: Number(body.collection_id) || 1,
+        status: body.status || 'reviewing',
+        memo: body.memo || '',
+        tags: body.tags || '',
+        updated_at: new Date().toISOString(),
+      },
+    };
+    if (existingIdx >= 0) list[existingIdx] = entry;
+    else list.unshift(entry);
+    writeJsonStorage(STATIC_WS_BOOKMARKS_KEY, list);
+    return makeJsonResponse(entry);
+  }
+
+  const wsBmDelete = pathname.match(/^\/api\/workspace\/bookmarks\/(\d+)$/);
+  if (wsBmDelete && method === 'DELETE') {
+    const docId = Number(wsBmDelete[1]);
+    const list = readJsonStorage(STATIC_WS_BOOKMARKS_KEY, []).filter((x) => x.id !== docId);
+    writeJsonStorage(STATIC_WS_BOOKMARKS_KEY, list);
+    return makeJsonResponse({ deleted: true, doc_id: docId });
+  }
+
+  if (pathname === '/api/watch/rules' && method === 'GET') {
+    return makeJsonResponse(readJsonStorage(STATIC_WATCH_RULES_KEY, []));
+  }
+
+  if (pathname === '/api/watch/rules' && method === 'POST') {
+    const body = options.body ? JSON.parse(options.body) : {};
+    const list = readJsonStorage(STATIC_WATCH_RULES_KEY, []);
+    const created = { id: Date.now(), enabled: true, ...body };
+    list.unshift(created);
+    writeJsonStorage(STATIC_WATCH_RULES_KEY, list);
+    return makeJsonResponse(created);
+  }
+
+  const watchRuleMatch = pathname.match(/^\/api\/watch\/rules\/(\d+)$/);
+  if (watchRuleMatch && method === 'DELETE') {
+    const id = Number(watchRuleMatch[1]);
+    const list = readJsonStorage(STATIC_WATCH_RULES_KEY, []).filter((r) => r.id !== id);
+    writeJsonStorage(STATIC_WATCH_RULES_KEY, list);
+    return makeJsonResponse({ deleted: true, id });
+  }
+
+  if (pathname === '/api/watch/notifications') {
+    return makeJsonResponse({ unread_count: 0, items: [] });
+  }
+
+  if (pathname === '/api/watch/notifications/read-all' && method === 'POST') {
+    return makeJsonResponse({ ok: true, unread_count: 0 });
+  }
+
+  if (pathname === '/api/ai/config') {
+    return makeJsonResponse({
+      provider: 'none',
+      base_url: 'http://127.0.0.1:11434',
+      model_name: 'qwen2.5:7b',
+      enabled: false,
+      zero_ai_strict_mode: true,
+      has_api_key: false,
+      static_mode: true,
+    });
+  }
+
+  if (pathname === '/api/ai/ask' && method === 'POST') {
+    const body = options.body ? JSON.parse(options.body) : {};
+    const q = String(body.question || '').trim();
+    const allDocs = await loadJson('documents', 'documents.json');
+    const tokens = q.toLowerCase().split(/\s+/).filter((t) => t.length >= 2);
+    const ranked = allDocs
+      .map((d) => {
+        const hay = [d.title, d.translated_title, d.keywords, d.content, d.source_name].filter(Boolean).join(' ').toLowerCase();
+        const hits = tokens.reduce((acc, tok) => acc + (hay.includes(tok) ? 1 : 0), 0);
+        return { doc: d, hits };
+      })
+      .filter((x) => x.hits > 0)
+      .sort((a, b) => b.hits - a.hits || parseDateMs(b.doc.published_at) - parseDateMs(a.doc.published_at))
+      .slice(0, 6);
+    const citations = ranked.map(({ doc }) => ({
+      id: doc.id,
+      title: doc.translated_title || doc.title,
+      source_name: doc.source_name,
+      published_date: toDateStr(doc.published_at),
+      url: doc.url,
+    }));
+    const lines = citations.length
+      ? citations.map((c, idx) => `${idx + 1}. **[#${c.id}]** ${c.title} (${c.source_name} · ${c.published_date})`).join('\n')
+      : '일치하는 정책 문서를 찾지 못했습니다. 핵심 키워드로 다시 질문해 보세요.';
+    return makeJsonResponse({
+      mode: 'factual_extract',
+      answer: `**[정적 스냅샷 사실 근거 검색 결과]**\n\n질문: "${q}"\n\n${lines}`,
+      citations,
+    });
+  }
+
+  if (pathname === '/api/channels/health') {
+    const autosave = await loadJson('autosave', 'autosave.json');
+    return makeJsonResponse(
+      autosave.channel_health || {
+        total_channels: 42,
+        monitored_count: 0,
+        healthy_count: 0,
+        warning_count: 0,
+        error_count: 0,
+        channels: [],
+      }
+    );
   }
 
   if (pathname === '/api/autosave/config' && method === 'GET') {

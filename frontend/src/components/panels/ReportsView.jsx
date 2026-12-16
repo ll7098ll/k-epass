@@ -10,13 +10,21 @@ import {
   Calendar,
   FolderKanban,
   ListTree,
+  FileType2,
+  MapPin,
+  Trash2,
+  Edit3,
+  Save,
+  Bookmark,
 } from 'lucide-react';
 import MarkdownViewer from './MarkdownViewer';
 import { BrandMark } from '../brand/BrandLogo';
 import { Button } from '../ui/Button';
 import { Badge } from '../ui/Badge';
-import { AppSelect } from '../ui/Select';
-import { REPORT_THEMES } from '../../constants/categories';
+import { AppSelect, SearchableSelect } from '../ui/Select';
+import { AppAlertDialog } from '../ui/Dialog';
+import { REPORT_THEMES, DOC_TYPE_OPTIONS, POLICY_REGIONS } from '../../constants/categories';
+import { API_BASE, IS_STATIC_MODE } from '../../api/client';
 import { cn } from '../../lib/cn';
 
 const PERIOD_OPTIONS = [
@@ -48,11 +56,55 @@ export default function ReportsView({
   selectedReport,
   setSelectedReport,
   onGenerateReport,
+  onGenerateBookmarkReport,
+  onUpdateReport,
+  onDeleteReport,
+  bookmarksCount = 0,
   isGenerating = false,
 }) {
   const [theme, setTheme] = useState('전체 종합');
   const [daysAgo, setDaysAgo] = useState('');
+  const [docType, setDocType] = useState('전체');
+  const [region, setRegion] = useState('전체');
   const [copied, setCopied] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [editingReportId, setEditingReportId] = useState(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editContent, setEditContent] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  const isEditing = Boolean(selectedReport && editingReportId === selectedReport.id);
+
+  const startEdit = () => {
+    if (!selectedReport) return;
+    setEditTitle(selectedReport.title || '');
+    setEditContent(selectedReport.content || '');
+    setEditingReportId(selectedReport.id);
+  };
+
+  const handleSaveEdit = async () => {
+    if (!selectedReport || !onUpdateReport) return;
+    setSavingEdit(true);
+    try {
+      const ok = await onUpdateReport(selectedReport.id, {
+        title: editTitle.trim() || selectedReport.title,
+        content: editContent,
+      });
+      if (ok) setEditingReportId(null);
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const handleOfficialExport = (format) => {
+    if (!selectedReport) return;
+    if (IS_STATIC_MODE) {
+      handleDownload();
+      return;
+    }
+    const url = `${API_BASE}/api/reports/${selectedReport.id}/export?format=${format}`;
+    window.open(url, '_blank', 'noopener,noreferrer');
+  };
 
   const tocHeadings = useMemo(
     () => extractTocHeadings(selectedReport?.content),
@@ -98,7 +150,7 @@ export default function ReportsView({
               <h2 className="text-[14px] font-bold tracking-[-0.02em] text-[var(--text-primary)] leading-tight">
                 공문서 동향 보고서 생성
               </h2>
-              <p className="text-[11px] text-[var(--text-muted)]">개조식 4대 챕터(Ⅰ~Ⅳ) 자동 편찬</p>
+              <p className="text-[11px] text-[var(--text-muted)]">사실 기반 6대 챕터(Ⅰ~Ⅵ) 자동 편찬</p>
             </div>
           </div>
 
@@ -118,6 +170,31 @@ export default function ReportsView({
               icon={FolderKanban}
               fullWidth
             />
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <div className="flex flex-col gap-1">
+              <span className="text-[11px] font-bold text-[var(--text-secondary)]">문서 유형</span>
+              <AppSelect
+                value={docType}
+                onValueChange={setDocType}
+                options={DOC_TYPE_OPTIONS}
+                ariaLabel="보고서 문서 유형"
+                icon={FileType2}
+                fullWidth
+              />
+            </div>
+            <div className="flex flex-col gap-1">
+              <span className="text-[11px] font-bold text-[var(--text-secondary)]">대상 지역</span>
+              <SearchableSelect
+                value={region}
+                onValueChange={setRegion}
+                options={POLICY_REGIONS}
+                ariaLabel="보고서 대상 지역"
+                searchPlaceholder="시도·해외..."
+                icon={MapPin}
+              />
+            </div>
           </div>
 
           <div className="flex flex-col gap-1.5">
@@ -153,11 +230,24 @@ export default function ReportsView({
             size="md"
             className="w-full"
             disabled={isGenerating}
-            onClick={() => onGenerateReport(theme, daysAgo ? Number(daysAgo) : null)}
+            onClick={() => onGenerateReport(theme, daysAgo ? Number(daysAgo) : null, docType, region)}
           >
             <FileText size={14} className={isGenerating ? 'icon-spin' : undefined} />
             <span>{isGenerating ? '보고서 편찬 중...' : '새 동향 보고서 만들기'}</span>
           </Button>
+
+          {bookmarksCount > 0 && onGenerateBookmarkReport && (
+            <Button
+              variant="secondary"
+              size="sm"
+              className="w-full"
+              disabled={isGenerating}
+              onClick={onGenerateBookmarkReport}
+            >
+              <Bookmark size={13} />
+              <span>저장한 자료 {bookmarksCount}건으로 맞춤 편찬</span>
+            </Button>
+          )}
         </div>
 
         {/* 이전 보고서 보관함 */}
@@ -251,6 +341,23 @@ export default function ReportsView({
               </div>
 
               <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                {onUpdateReport && !isEditing && (
+                  <Button variant="secondary" size="sm" onClick={startEdit}>
+                    <Edit3 size={13} />
+                    <span>편집</span>
+                  </Button>
+                )}
+                {isEditing && (
+                  <>
+                    <Button variant="secondary" size="sm" onClick={() => setEditingReportId(null)}>
+                      취소
+                    </Button>
+                    <Button variant="primary" size="sm" onClick={handleSaveEdit} disabled={savingEdit}>
+                      <Save size={13} />
+                      <span>{savingEdit ? '저장 중...' : '저장'}</span>
+                    </Button>
+                  </>
+                )}
                 <Button variant="secondary" size="sm" onClick={handleCopy}>
                   {copied ? (
                     <Check size={13} className="text-[var(--status-ok)]" />
@@ -259,14 +366,48 @@ export default function ReportsView({
                   )}
                   <span>{copied ? '복사됨' : '복사'}</span>
                 </Button>
+                {!IS_STATIC_MODE && (
+                  <>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => handleOfficialExport('hwpx')}
+                      title="아래아한글 공문서(.hwpx)로 내보내기"
+                    >
+                      <Download size={13} />
+                      <span>HWPX</span>
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => handleOfficialExport('docx')}
+                      title="MS Word(.docx)로 내보내기"
+                    >
+                      <Download size={13} />
+                      <span>DOCX</span>
+                    </Button>
+                  </>
+                )}
                 <Button variant="secondary" size="sm" onClick={handleDownload}>
                   <Download size={13} />
-                  <span>.md 저장</span>
+                  <span>.md</span>
                 </Button>
                 <Button variant="primary" size="sm" onClick={() => window.print()}>
                   <Printer size={13} />
                   <span>A4 인쇄</span>
                 </Button>
+                {onDeleteReport && (
+                  <Button
+                    variant="ghost"
+                    size="iconSm"
+                    onClick={() => setDeleteTarget(selectedReport)}
+                    aria-label="보고서 삭제"
+                    title="이 보고서 삭제"
+                    className="text-[var(--text-muted)] hover:text-[var(--status-alert)]"
+                  >
+                    <Trash2 size={14} />
+                  </Button>
+                )}
               </div>
             </div>
 
@@ -290,7 +431,24 @@ export default function ReportsView({
               </div>
             )}
 
-            <MarkdownViewer content={selectedReport.content} />
+            {isEditing ? (
+              <div className="flex flex-col gap-3">
+                <input
+                  type="text"
+                  value={editTitle}
+                  onChange={(e) => setEditTitle(e.target.value)}
+                  className="h-10 rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-3.5 text-[14px] font-bold text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                />
+                <textarea
+                  value={editContent}
+                  onChange={(e) => setEditContent(e.target.value)}
+                  rows={22}
+                  className="w-full rounded-[12px] border border-[var(--border-default)] bg-[var(--bg-canvas)] p-4 font-mono text-[13px] leading-relaxed text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                />
+              </div>
+            ) : (
+              <MarkdownViewer content={selectedReport.content} />
+            )}
           </>
         ) : (
           <div className="flex flex-col items-center justify-center gap-3 py-20 text-center">
@@ -306,6 +464,28 @@ export default function ReportsView({
           </div>
         )}
       </section>
+
+      <AppAlertDialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTarget(null);
+        }}
+        title="선택한 보고서를 삭제하시겠습니까?"
+        description={
+          deleteTarget
+            ? `'${deleteTarget.title}' 보고서가 아카이브에서 영구 삭제됩니다.`
+            : ''
+        }
+        confirmLabel="삭제"
+        cancelLabel="취소"
+        danger
+        onConfirm={() => {
+          if (deleteTarget && onDeleteReport) {
+            onDeleteReport(deleteTarget.id);
+          }
+          setDeleteTarget(null);
+        }}
+      />
     </div>
   );
 }

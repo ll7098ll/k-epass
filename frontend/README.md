@@ -25,8 +25,8 @@ VITE_STATIC_MODE=true VITE_BASE_PATH=/k-epass/ npm run build
 
 ## 주요 디렉토리
 
-- `src/api/`: 로컬 FastAPI 클라이언트(`client.js`) 및 GitHub Pages 정적 스냅샷 어댑터(`staticApi.js` — `cache: 'no-cache'`, 클라이언트 필터·그래프·6대 챕터 보고서 생성)
-- `src/components/analytics/`: 동향 · 지식 연결망 스튜디오 (`InsightsView`, `KeywordWordCloud`, `KeywordNetworkGraph`) 및 `graph/` 60fps HTML5 Canvas 물리·카메라·렌더·타임랩스 엔진
+- `src/api/`: 로컬 FastAPI 클라이언트(`client.js`) 및 GitHub Pages 정적 스냅샷 어댑터(`staticApi.js` — `cache: 'no-cache'`, v3.0 비교분석·워크스페이스·워치리스트·클라이언트 보고서 지원)
+- `src/components/analytics/`: 동향 · 비교분석 · 지식 연결망 스튜디오 (`InsightsView`, `CompareStudio`, `KeywordWordCloud`, `KeywordNetworkGraph`) 및 `graph/` 60fps HTML5 Canvas 엔진
 - `src/components/feed/`: 다차원 정책 피드 (`PolicyFeedView`, `PolicyCard`, `PolicyDetailModal`)
 - `src/components/layout/`: 상단 3탭 헤더 (`TopHeader`), 모바일 하단 3탭 (`BottomMobileNav`), 글로벌 `⌘K` 커맨드 팔레트 (`CommandPalette`)
 - `src/components/panels/`: 자료 수집 제어 센터 (`CollectModal`), 6대 챕터 보고서 뷰 (`ReportsView`), 마크다운 렌더러 (`MarkdownViewer`)

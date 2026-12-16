@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   X,
   ExternalLink,
@@ -10,11 +10,24 @@ import {
   Calendar,
   Building2,
   Globe2,
+  GraduationCap,
+  Users,
+  FileText,
+  Layers,
+  ChevronDown,
+  ChevronUp,
+  StickyNote,
+  Save,
+  Languages,
+  Bot,
+  Compass,
 } from 'lucide-react';
 import { AppSheet } from '../ui/Dialog';
 import { Button } from '../ui/Button';
 import { Badge, CategoryBadge } from '../ui/Badge';
 import { AppTooltip } from '../ui/Tooltip';
+import { AppSelect } from '../ui/Select';
+import { apiFetch, IS_STATIC_MODE } from '../../api/client';
 import {
   getCategoryLabel,
   getCategoryColorVar,
@@ -22,13 +35,120 @@ import {
 } from '../../constants/categories';
 import { cn } from '../../lib/cn';
 
+const REVIEW_STATUS_OPTIONS = [
+  { value: 'unread', label: '미확인' },
+  { value: 'reviewing', label: '검토중' },
+  { value: 'applied', label: '업무반영' },
+];
+
 export default function PolicyDetailModal({
   policy,
   onClose,
   isBookmarked,
   onToggleBookmark,
+  onOpenPolicyById,
+  onUpdatePolicy,
+  collections = [],
+  aiConfig = null,
+  onSaveWorkspaceNote,
   onNotify,
 }) {
+  const [expandedAttDocId, setExpandedAttDocId] = useState(null);
+  const showAttachmentText = Boolean(policy && expandedAttDocId === policy.id);
+
+  const [relatedState, setRelatedState] = useState({ docId: null, items: [] });
+  const [noteDraft, setNoteDraft] = useState(null);
+  const [savingNote, setSavingNote] = useState(false);
+  const [aiWorking, setAiWorking] = useState(false);
+
+  const relatedPolicies = policy?.id && relatedState.docId === policy.id ? relatedState.items : [];
+  const wsCollectionId =
+    policy?.id && noteDraft?.docId === policy.id
+      ? noteDraft.collectionId
+      : policy?.workspace?.collection_id || 1;
+  const wsStatus =
+    policy?.id && noteDraft?.docId === policy.id
+      ? noteDraft.status
+      : policy?.workspace?.status || 'reviewing';
+  const wsMemo =
+    policy?.id && noteDraft?.docId === policy.id
+      ? noteDraft.memo
+      : policy?.workspace?.memo || '';
+
+  const updateNoteDraft = (patch) => {
+    if (!policy?.id) return;
+    setNoteDraft({
+      docId: policy.id,
+      collectionId: wsCollectionId,
+      status: wsStatus,
+      memo: wsMemo,
+      ...patch,
+    });
+  };
+
+  useEffect(() => {
+    if (!policy?.id) return undefined;
+    let active = true;
+    const targetId = policy.id;
+
+    apiFetch(`/api/documents/${targetId}/related?top_k=5`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && Array.isArray(data?.related)) {
+          setRelatedState({ docId: targetId, items: data.related });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [policy?.id]);
+
+  const handleSaveMemo = async () => {
+    if (!policy || !onSaveWorkspaceNote || savingNote) return;
+    setSavingNote(true);
+    try {
+      await onSaveWorkspaceNote(policy, {
+        collection_id: Number(wsCollectionId) || 1,
+        status: wsStatus,
+        memo: wsMemo,
+      });
+    } finally {
+      setSavingNote(false);
+    }
+  };
+
+  const handleLocalAiAction = async (kind) => {
+    if (!policy || aiWorking || IS_STATIC_MODE) return;
+    setAiWorking(true);
+    try {
+      const endpoint = kind === 'translate' ? `/api/ai/translate/${policy.id}` : `/api/ai/summarize/${policy.id}`;
+      const res = await apiFetch(endpoint, { method: 'POST' });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        if (onNotify) onNotify(err.detail || '로컬 AI 요청에 실패했습니다.', 'error');
+        return;
+      }
+      const updated = await res.json();
+      if (onUpdatePolicy) onUpdatePolicy(updated);
+      if (onNotify) {
+        onNotify(
+          kind === 'translate' ? '로컬 AI 한국어 번역을 저장했습니다.' : '로컬 AI 4요소 정책 요약을 반영했습니다.',
+          'success'
+        );
+      }
+    } finally {
+      setAiWorking(false);
+    }
+  };
+
+  const canUseLocalAi = Boolean(
+    !IS_STATIC_MODE &&
+      aiConfig?.enabled &&
+      !aiConfig?.zero_ai_strict_mode &&
+      aiConfig?.provider &&
+      aiConfig.provider !== 'none'
+  );
   const handleCopyLink = async () => {
     if (!policy?.url) return;
     try {
@@ -145,6 +265,79 @@ export default function PolicyDetailModal({
                 )}
               </div>
 
+              {/* 구조화 정책 메타 칩 (학교급 · 대상 · 예산 · 주요 일정) */}
+              {(policy.school_level || policy.target_audience || policy.budget_text || policy.deadline_date) && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {policy.school_level && policy.school_level !== '전체' && (
+                    <Badge variant="neutral" size="sm">
+                      <GraduationCap size={11.5} />
+                      <span>{policy.school_level}</span>
+                    </Badge>
+                  )}
+                  {policy.target_audience && (
+                    <Badge variant="outline" size="sm">
+                      <Users size={11.5} />
+                      <span>{policy.target_audience}</span>
+                    </Badge>
+                  )}
+                  {policy.budget_text && (
+                    <Badge variant="accent" size="sm" className="tabular-nums">
+                      예산 {policy.budget_text}
+                    </Badge>
+                  )}
+                  {policy.deadline_date && (
+                    <Badge variant="alert" size="sm" className="tabular-nums">
+                      기준일 {policy.deadline_date}
+                    </Badge>
+                  )}
+                  {typeof policy.impact_score === 'number' && (
+                    <Badge variant={policy.impact_score >= 72 ? 'alert' : 'neutral'} size="sm" className="tabular-nums">
+                      영향도 {policy.impact_score}점{policy.impact_reasons ? ` · ${policy.impact_reasons}` : ''}
+                    </Badge>
+                  )}
+                  {policy.secondary_categories &&
+                    policy.secondary_categories.split(',').map((sc) => {
+                      const trimmed = sc.trim();
+                      if (!trimmed) return null;
+                      return (
+                        <Badge key={trimmed} variant="outline" size="sm">
+                          +{getCategoryLabel(trimmed)}
+                        </Badge>
+                      );
+                    })}
+                </div>
+              )}
+
+              {/* 선택형 로컬 AI 원클릭 도구 (Ollama / LM Studio 활성화 시에만 노출) */}
+              {canUseLocalAi && (
+                <div className="flex flex-wrap items-center gap-2 rounded-[10px] border border-[var(--accent-border)]/70 bg-[var(--accent-soft)]/35 px-3 py-2">
+                  <span className="inline-flex items-center gap-1 text-[11.5px] font-bold text-[var(--accent)]">
+                    <Bot size={13} />
+                    <span>로컬 AI ({aiConfig.model_name})</span>
+                  </span>
+                  {policy.lang !== 'ko' && (
+                    <Button
+                      variant="secondary"
+                      size="xs"
+                      disabled={aiWorking}
+                      onClick={() => handleLocalAiAction('translate')}
+                    >
+                      <Languages size={12} />
+                      <span>{aiWorking ? '처리 중...' : '한국어 번역'}</span>
+                    </Button>
+                  )}
+                  <Button
+                    variant="secondary"
+                    size="xs"
+                    disabled={aiWorking}
+                    onClick={() => handleLocalAiAction('summarize')}
+                  >
+                    <Sparkles size={12} />
+                    <span>{aiWorking ? '처리 중...' : '4요소 정책 펄스 요약'}</span>
+                  </Button>
+                </div>
+              )}
+
               {/* 제목 */}
               <div>
                 <h2 className="text-[20px] sm:text-[22px] font-extrabold leading-[1.38] tracking-[-0.025em] text-[var(--text-primary)] text-balance-ko">
@@ -188,30 +381,161 @@ export default function PolicyDetailModal({
 
               {/* 첨부파일 카드 */}
               {policy.attachment_url && (
-                <a
-                  href={policy.attachment_url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className={cn(
-                    'group flex items-center justify-between gap-3 rounded-[12px] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-4 py-3',
-                    'transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)]/50'
-                  )}
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] bg-[var(--bg-surface)] border border-[var(--border-default)] text-[var(--accent)]">
-                      <Paperclip size={14} />
-                    </span>
-                    <div className="min-w-0">
-                      <div className="truncate text-[13px] font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent)]">
-                        {policy.attachment_name || '첨부 파일 내려받기'}
-                      </div>
-                      <div className="text-[11.5px] text-[var(--text-muted)]">
-                        공식 기관 배포 첨부문서
+                <div className="flex flex-col gap-2">
+                  <a
+                    href={policy.attachment_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className={cn(
+                      'group flex items-center justify-between gap-3 rounded-[12px] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-4 py-3',
+                      'transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)]/50'
+                    )}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] bg-[var(--bg-surface)] border border-[var(--border-default)] text-[var(--accent)]">
+                        <Paperclip size={14} />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="truncate text-[13px] font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent)]">
+                          {policy.attachment_name || '첨부 파일 내려받기'}
+                        </div>
+                        <div className="text-[11.5px] text-[var(--text-muted)]">
+                          {policy.attachment_parse_status === 'parsed'
+                            ? '공식 기관 배포 첨부문서 · 본문 자동 추출 완료'
+                            : '공식 기관 배포 첨부문서'}
+                        </div>
                       </div>
                     </div>
+                    <Download size={15} className="shrink-0 text-[var(--text-muted)] group-hover:text-[var(--accent)]" />
+                  </a>
+
+                  {policy.attachment_text && (
+                    <div className="rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] overflow-hidden">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedAttDocId((curr) => (curr === policy.id ? null : policy.id))
+                        }
+                        className="flex w-full items-center justify-between gap-2 px-4 py-2.5 text-left text-[12.5px] font-semibold text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                      >
+                        <span className="inline-flex items-center gap-1.5">
+                          <FileText size={13} className="text-[var(--accent)]" />
+                          <span>첨부 공문서 추출 본문 ({policy.attachment_text.length.toLocaleString()}자)</span>
+                        </span>
+                        {showAttachmentText ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                      </button>
+                      {showAttachmentText && (
+                        <div className="max-h-[300px] overflow-y-auto border-t border-[var(--border-subtle)] px-4 py-3 whitespace-pre-wrap text-[13px] leading-[1.7] text-[var(--text-secondary)]">
+                          {policy.attachment_text}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* 동일 정책 교차 출처 관련 자료 */}
+              {Array.isArray(policy.related_story_docs) && policy.related_story_docs.length > 0 && (
+                <div className="rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3.5 flex flex-col gap-2">
+                  <div className="flex items-center gap-1.5 text-[12px] font-bold text-[var(--text-secondary)]">
+                    <Layers size={13} className="text-[var(--accent)]" />
+                    <span>동일 정책 교차 보도 · 관련 자료 ({policy.related_story_docs.length}건)</span>
                   </div>
-                  <Download size={15} className="shrink-0 text-[var(--text-muted)] group-hover:text-[var(--accent)]" />
-                </a>
+                  <div className="flex flex-col gap-1.5">
+                    {policy.related_story_docs.map((peer) => (
+                      <button
+                        key={peer.id}
+                        type="button"
+                        onClick={() => onOpenPolicyById && onOpenPolicyById(peer.id)}
+                        className="flex w-full items-center justify-between gap-2 rounded-[9px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-left transition-colors hover:border-[var(--accent-border)] hover:bg-[var(--bg-hover)]"
+                      >
+                        <span className="truncate text-[12.5px] font-medium text-[var(--text-primary)]">
+                          {peer.title}
+                        </span>
+                        <Badge variant="outline" size="xs" className="shrink-0">
+                          {peer.source_name}
+                        </Badge>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* 실무 검토 메모 · 폴더 배정 · 검토 상태 워크스페이스 */}
+              {onSaveWorkspaceNote && (
+                <div className="rounded-[12px] border border-[var(--border-default)] bg-[var(--bg-canvas)] p-3.5 flex flex-col gap-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-[12px] font-bold text-[var(--text-secondary)]">
+                      <StickyNote size={13} className="text-[var(--accent)]" />
+                      <span>실무 검토 메모 · 보관함 정리</span>
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {collections.length > 0 && (
+                        <AppSelect
+                          value={String(wsCollectionId)}
+                          onValueChange={(v) => updateNoteDraft({ collectionId: Number(v) })}
+                          options={collections.map((c) => ({ value: String(c.id), label: c.name }))}
+                          ariaLabel="스크랩 폴더"
+                        />
+                      )}
+                      <AppSelect
+                        value={wsStatus}
+                        onValueChange={(v) => updateNoteDraft({ status: v })}
+                        options={REVIEW_STATUS_OPTIONS}
+                        ariaLabel="검토 상태"
+                      />
+                    </div>
+                  </div>
+                  <textarea
+                    value={wsMemo}
+                    onChange={(e) => updateNoteDraft({ memo: e.target.value })}
+                    rows={2}
+                    placeholder="검토 의견, 시사점, 담당 부서 공유 메모를 기록하세요..."
+                    className="w-full rounded-[9px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
+                  />
+                  <div className="flex justify-end">
+                    <Button variant="secondary" size="xs" onClick={handleSaveMemo} disabled={savingNote}>
+                      <Save size={12} />
+                      <span>{savingNote ? '저장 중...' : isBookmarked ? '검토 메모 업데이트' : '자료 저장 및 메모 기록'}</span>
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {/* TF-IDF 기반 유사 · 연관 정책 Top 5 추천 */}
+              {relatedPolicies.length > 0 && (
+                <div className="rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3.5 flex flex-col gap-2">
+                  <div className="flex items-center gap-1.5 text-[12px] font-bold text-[var(--text-secondary)]">
+                    <Compass size={13} className="text-[var(--accent)]" />
+                    <span>유사 · 연관 정책 추천 Top {relatedPolicies.length}</span>
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    {relatedPolicies.map((rel) => (
+                      <button
+                        key={rel.id}
+                        type="button"
+                        onClick={() => onOpenPolicyById && onOpenPolicyById(rel.id)}
+                        className="flex w-full items-center justify-between gap-2 rounded-[9px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-left transition-colors hover:border-[var(--accent-border)]"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-[12.5px] font-medium text-[var(--text-primary)]">
+                            {rel.title}
+                          </div>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10.5px] text-[var(--text-muted)]">
+                            <span>{rel.source_name}</span>
+                            <span>· {rel.region}</span>
+                            {rel.shared_keywords?.slice(0, 3).map((k) => (
+                              <span key={k} className="text-[var(--accent)]">#{k}</span>
+                            ))}
+                          </div>
+                        </div>
+                        <Badge variant="neutral" size="xs" className="shrink-0 tabular-nums">
+                          유사 {Math.round(rel.similarity)}%
+                        </Badge>
+                      </button>
+                    ))}
+                  </div>
+                </div>
               )}
 
               {/* 키워드 */}

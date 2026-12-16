@@ -90,7 +90,7 @@ export default function CommandPalette({
         id: 'nav-feed',
         group: '화면 이동',
         label: '정책 목록 보기',
-        sub: '28개 공식 채널 보도자료 · 연구자료 피드',
+        sub: '42개 공식·연구·언론·입법·학술 채널 피드',
         keywords: '목록 피드 feed list',
         icon: List,
         run: () => onNavigateView('feed'),

@@ -4,6 +4,7 @@ import {
   RefreshCw,
   CheckCircle2,
   AlertCircle,
+  AlertTriangle,
   Landmark,
   BookOpen,
   Newspaper,
@@ -11,6 +12,10 @@ import {
   Globe2,
   Radio,
   Clock,
+  Activity,
+  FileSearch,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { AppDialog } from '../ui/Dialog';
 import { Button } from '../ui/Button';
@@ -81,12 +86,16 @@ export default function CollectModal({
   config,
   onSaveConfig,
   onCollectNow,
+  onEnrichAttachments,
   isCollecting,
   liveProgress,
   stats,
 }) {
   const [draftOverride, setDraftOverride] = useState(null);
   const [history, setHistory] = useState([]);
+  const [channelHealth, setChannelHealth] = useState(null);
+  const [showHealthDetails, setShowHealthDetails] = useState(false);
+  const [enriching, setEnriching] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const enabled = draftOverride?.enabled ?? (config ? Boolean(config.enabled) : true);
@@ -123,10 +132,26 @@ export default function CollectModal({
         if (active && Array.isArray(data)) setHistory(data);
       })
       .catch(() => {});
+    apiFetch('/api/channels/health')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && data) setChannelHealth(data);
+      })
+      .catch(() => {});
     return () => {
       active = false;
     };
   }, [isOpen, isCollecting]);
+
+  const handleEnrich = async () => {
+    if (!onEnrichAttachments || enriching) return;
+    setEnriching(true);
+    try {
+      await onEnrichAttachments();
+    } finally {
+      setEnriching(false);
+    }
+  };
 
   const handleClose = () => {
     setDraftOverride(null);
@@ -356,7 +381,81 @@ export default function CollectModal({
           </div>
         </div>
 
-        {/* 4. 최근 수집 이력 */}
+        {/* 4. 42개 채널 헬스 모니터 & 첨부 공문서 파싱 도구 */}
+        <div className="flex flex-col gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-[12px] font-bold text-[var(--text-secondary)]">
+              <Activity size={13} className="text-[var(--accent)]" />
+              <span>채널 헬스 모니터</span>
+            </span>
+            <div className="flex items-center gap-1.5">
+              {!IS_STATIC_MODE && onEnrichAttachments && (
+                <Button variant="secondary" size="xs" onClick={handleEnrich} disabled={enriching || isCollecting}>
+                  <FileSearch size={12} className={enriching ? 'icon-spin' : undefined} />
+                  <span>{enriching ? '첨부 파싱 중...' : '첨부 HWPX/PDF 본문 추출'}</span>
+                </Button>
+              )}
+              {channelHealth && channelHealth.monitored_count > 0 && (
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  onClick={() => setShowHealthDetails((v) => !v)}
+                >
+                  <span>{showHealthDetails ? '접기' : '상세 보기'}</span>
+                  {showHealthDetails ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                </Button>
+              )}
+            </div>
+          </div>
+
+          <div className="rounded-[12px] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-3.5 py-2.5 flex flex-col gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] tabular-nums">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Badge variant="ok" size="xs">
+                  정상 {channelHealth?.healthy_count ?? 0}
+                </Badge>
+                <Badge variant="neutral" size="xs">
+                  주의 {channelHealth?.warning_count ?? 0}
+                </Badge>
+                <Badge variant={(channelHealth?.error_count ?? 0) > 0 ? 'alert' : 'outline'} size="xs">
+                  장애 {channelHealth?.error_count ?? 0}
+                </Badge>
+              </div>
+              <span className="text-[11.5px] text-[var(--text-muted)]">
+                첨부 본문 추출 {stats?.parsed_attachments_count ?? 0}건 · FTS5{' '}
+                {stats?.fts5_enabled ? '활성' : '표준'}
+              </span>
+            </div>
+
+            {showHealthDetails && channelHealth?.channels?.length > 0 && (
+              <div className="max-h-[180px] overflow-y-auto border-t border-[var(--border-subtle)] pt-2 flex flex-col gap-1">
+                {channelHealth.channels.map((ch) => (
+                  <div
+                    key={ch.source_name}
+                    className="flex items-center justify-between gap-2 rounded-[7px] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[11.5px] tabular-nums"
+                  >
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      {ch.health_level === 'healthy' ? (
+                        <CheckCircle2 size={12} className="text-[var(--status-ok)] shrink-0" />
+                      ) : ch.health_level === 'error' ? (
+                        <AlertCircle size={12} className="text-[var(--status-alert)] shrink-0" />
+                      ) : (
+                        <AlertTriangle size={12} className="text-[var(--status-warm)] shrink-0" />
+                      )}
+                      <span className="truncate font-medium text-[var(--text-primary)]">{ch.source_name}</span>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2 text-[11px] text-[var(--text-muted)]">
+                      <span>성공률 {ch.success_rate}%</span>
+                      <span>{ch.last_latency_ms}ms</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* 5. 최근 수집 이력 (실패 채널 투명 공개) */}
         {history.length > 0 && (
           <div className="flex flex-col gap-2">
             <span className="text-[12px] font-bold text-[var(--text-secondary)]">최근 수집 기록</span>
@@ -364,22 +463,47 @@ export default function CollectModal({
               {history.map((run) => (
                 <div
                   key={run.id}
-                  className="flex items-center justify-between gap-2 rounded-[9px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-[12px] tabular-nums"
+                  className="flex flex-col gap-1.5 rounded-[9px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-[12px] tabular-nums"
                 >
-                  <div className="flex items-center gap-2 text-[var(--text-secondary)]">
-                    {run.status === 'error' ? (
-                      <AlertCircle size={13.5} className="text-[var(--status-alert)] shrink-0" />
-                    ) : (
-                      <CheckCircle2 size={13.5} className="text-[var(--status-ok)] shrink-0" />
-                    )}
-                    <Badge variant="outline" size="xs">
-                      {run.trigger === 'auto' ? '자동' : '수동'}
-                    </Badge>
-                    <span className="text-[var(--text-muted)]">{formatTime(run.started_at)}</span>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-[var(--text-secondary)]">
+                      {run.status === 'error' ? (
+                        <AlertCircle size={13.5} className="text-[var(--status-alert)] shrink-0" />
+                      ) : (
+                        <CheckCircle2 size={13.5} className="text-[var(--status-ok)] shrink-0" />
+                      )}
+                      <Badge variant="outline" size="xs">
+                        {run.trigger === 'auto' ? '자동' : '수동'}
+                      </Badge>
+                      <span className="text-[var(--text-muted)]">{formatTime(run.started_at)}</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {run.failed_count > 0 && (
+                        <span className="text-[11px] font-medium text-[var(--status-alert)]">
+                          미응답 {run.failed_count}
+                        </span>
+                      )}
+                      <span className="font-semibold text-[var(--text-primary)]">
+                        새 자료 +{run.added_count}건
+                      </span>
+                    </div>
                   </div>
-                  <span className="font-semibold text-[var(--text-primary)]">
-                    새 자료 +{run.added_count}건
-                  </span>
+                  {Array.isArray(run.failed_sources) && run.failed_sources.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1 pt-0.5 text-[10.5px] text-[var(--text-muted)]">
+                      <span>미응답·0건 채널:</span>
+                      {run.failed_sources.slice(0, 6).map((src) => (
+                        <span
+                          key={src}
+                          className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[var(--text-secondary)]"
+                        >
+                          {src}
+                        </span>
+                      ))}
+                      {run.failed_sources.length > 6 && (
+                        <span>외 {run.failed_sources.length - 6}곳</span>
+                      )}
+                    </div>
+                  )}
                 </div>
               ))}
             </div>

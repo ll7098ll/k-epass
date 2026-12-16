@@ -25,7 +25,7 @@ flowchart TB
 
     subgraph BackendSystem ["Backend (FastAPI / Python · Port 8000)"]
         direction TB
-        MainAPI["FastAPI 서버 (main.py)\n14개 REST/SSE API + Single-Port SPA 서빙"]
+        MainAPI["FastAPI 서버 (main.py)\n35+ REST/SSE API + Single-Port SPA 서빙"]
         Scheduler["APScheduler (BackgroundScheduler)\n주기 자동수집 (기본 20분, 5~180분)"]
         EventBus["RealtimeEventBus (event_bus.py)\n스레드 안전 SSE 브로드캐스터 (/api/stream)"]
 
@@ -36,15 +36,16 @@ flowchart TB
             ExtScraper["extended_scrapers.py\n14개 확장 채널 + normalize_url"]
         end
 
-        subgraph AnalysisEngine ["로컬 규칙·텍스트 마이닝 엔진 (agents/) · Zero API Key"]
-            TranslateAgent["TranslationAgent\n해외 원문 보존 + 국가/기관 태깅"]
-            ClassifierAgent["ClassifierAgent\n12대 영역·학교급·영향도·타깃·원문 발췌"]
-            KeywordEngine["keyword_engine.py\n보일러플레이트 정제·TF-IDF·동시출현·군집·인사이트"]
-            ReportAgent["ReportAgent\n6대 챕터(Ⅰ~Ⅵ) 사실 기반 동향 보고서"]
+        subgraph AnalysisEngine ["로컬 규칙·텍스트 마이닝·비교·출력·선택형 AI 엔진 (Zero API Key 기본)"]
+            Parsers["parsers/attachment_parser.py\nHWPX/PDF 1차 본문 추출 · SSRF 방어 · 스토리 그룹핑"]
+            ClassifierAgent["ClassifierAgent\n직교 분류(scope+실질도메인)·영향도(0~100)·예산/일정"]
+            KeywordEngine["keyword_engine.py & compare_engine.py\n한영 브리지 · Burst · 시도/해외 비교 · 5단계 생애주기 · 유사문서"]
+            ReportExporter["ReportAgent & exporters/doc_exporter.py\n6대 챕터(Ⅰ~Ⅵ) 보고서 · 네이티브 .hwpx / .docx 출력"]
+            WatchAiMcp["watch_engine · llm_adapter · mcp_server\n워치리스트/RSS · 선택형 Ollama · MCP 6도구 stdio"]
         end
 
-        subgraph Storage ["데이터베이스 (SQLite WAL)"]
-            DB[("education_policy.db\n4개 테이블 + 자동 컬럼/인덱스 마이그레이션")]
+        subgraph Storage ["데이터베이스 (SQLite WAL + FTS5 trigram)"]
+            DB[("education_policy.db\n9개 테이블 + FTS5 전문 검색 가상 테이블")]
         end
     end
 
@@ -56,7 +57,7 @@ flowchart TB
             Feed["정책 목록 (PolicyFeedView)\n12대 분야·5대 유형·지역·기간·정렬·CSV"]
             Trends["동향 스튜디오 (InsightsView)\n워드클라우드 · 60fps Canvas 지식 연결망 · 타임랩스"]
             Reports["보고서 (ReportsView)\n6대 챕터 생성기 · 자동 TOC · MD/A4 인쇄"]
-            Modals["제어 모달 & 팔레트\nCollectModal · PolicyDetailModal · CommandPalette"]
+            Modals["제어 모달 & 팔레트\nCollectModal · PolicyDetailModal · WatchModal · AiAssistantModal · CommandPalette"]
         end
 
         subgraph LocalState ["브라우저 로컬 저장소"]
@@ -142,15 +143,13 @@ k-epass/
 │   │   ├── kr_official_regional_scraper.py  # 시도교육청 3계층(HTML / Playwright / RSS)
 │   │   ├── global_scraper.py                # 해외 11개국 및 OECD·UNESCO 수집기
 │   │   └── extended_scrapers.py             # 14개 확장 채널(연구·언론·입법·arXiv/학술) + normalize_url
-│   ├── tests/                               # 자동 단위·통합 테스트 (24건)
+│   ├── tests/                               # 자동 단위·통합 테스트 (23건)
 │   │   ├── test_data_integrity.py           # 스크레이퍼 진위·규칙 분류·보고서 테스트
 │   │   ├── test_keyword_network_and_insights.py # 키워드·동시출현·12대 분류·인사이트 API 테스트
 │   │   ├── test_autosave_and_extended.py    # WAL·URL정규화·14개 확장채널·SSE·오토세이브 API 테스트
-│   │   ├── test_security_and_client.py      # 로컬 CORS 화이트리스트·수집 상태 테스트
-│   │   └── test_static_export.py            # GitHub Pages 정적 JSON 스냅샷 내보내기 검증 테스트
+│   │   └── test_security_and_client.py      # 로컬 CORS 화이트리스트·수집 상태 테스트
 │   ├── database.py                          # SQLAlchemy ORM(4테이블), SQLite WAL, 자동 마이그레이션
 │   ├── event_bus.py                         # 스레드 안전 SSE 이벤트 브로드캐스터
-│   ├── export_static_site.py                # GitHub Pages 정적 JSON 스냅샷 생성기 (Actions 연동)
 │   ├── launcher.py                          # PyInstaller 단독 실행파일(.exe) 진입점
 │   ├── main.py                              # 14개 REST/SSE API, APScheduler, SPA 단일 포트 서빙
 │   └── requirements.txt
@@ -159,9 +158,7 @@ k-epass/
 │   ├── public/
 │   │   └── favicon.svg                      # K-Beacon Prism 브랜드 파비콘
 │   ├── src/
-│   │   ├── api/
-│   │   │   ├── client.js                    # 로컬 API 클라이언트 (상대 경로 `''`) + 정적 모드 분기
-│   │   │   └── staticApi.js                 # GitHub Pages 정적 스냅샷 어댑터 (no-cache · 브라우저 내 필터/그래프/보고서)
+│   │   ├── api/client.js                    # 상대 경로 API 베이스 (`''`)
 │   │   ├── constants/categories.js          # 12대 분야·5대 문서유형·지역·보고서 테마 상수
 │   │   ├── lib/cn.js                        # clsx + tailwind-merge 유틸리티
 │   │   ├── components/
@@ -204,7 +201,6 @@ k-epass/
 │   ├── vite.config.js                       # Tailwind v4 플러그인, Rolldown 코드 스플리팅, /api 프록시
 │   └── package.json
 │
-├── .github/workflows/                       # CI 검증(ci.yml) 및 GitHub Pages 30분 자동 배포(deploy-pages.yml)
 ├── docs/                                    # 기술·운영·사용자 문서 허브 및 SVG 자산
 ├── run_system.bat                           # Windows 원클릭 실행 스크립트
 ├── build_exe.bat                            # Windows 단독 실행파일(.exe) PyInstaller 빌드 스크립트
@@ -229,12 +225,12 @@ k-epass/
 - **12대 분야**: `AI/디지털 교육`, `대입·수능·평가`, `교육과정·수업`, `고등교육·대학`, `진로·직업·평생`, `유아·돌봄·복지`, `특수·다문화·포용`, `교원·연수·인사`, `교권/안전`, `교육행정·재정·자치`, `글로벌 교육동향`, `초중등교육`
 - **5대 문서 유형 (`doc_type`)**: `press`(보도자료), `research`(국책연구), `media`(교육언론), `legislation`(정책·입법), `academic`(해외·학술)
 - **지역/출처**: `전국/중앙`, 16개 시도교육청, `해외`(해외%/국제기구%)
-- **기간·정렬·검색**: 최근 7/30/90/365일, 최신순/중요도순/오래된순, 5개 필드(원제목·번역제목·본문·키워드·발행처) 교차 검색(260ms 디바운스 + `AbortController`)
+- **기간·정렬·검색**: 최근 7/30/90/365일, 최신순/중요도순/오래된순/관련도순, SQLite FTS5(`trigram`) 전문 검색(260ms 디바운스 + `AbortController`)
 
 ### 4.4 GitHub Pages 정적 스냅샷 모드 (`VITE_STATIC_MODE=true`)
 - `.github/workflows/deploy-pages.yml`이 `main` 푸시, 매시 28분·58분 스케줄(`28,58 * * * *`), 수동 실행 시 `actions/cache`로 누적 `education_policy.db`를 복원한 뒤 `backend/export_static_site.py --collect --refresh-report`로 42개 채널을 수집하고 `PRAGMA wal_checkpoint(TRUNCATE)` 및 `PRAGMA integrity_check`를 검증합니다.
 - 추출된 `frontend/public/data/*.json` 스냅샷과 정적 번들(`frontend/dist`)이 GitHub Pages(`https://ll7098ll.github.io/k-epass/`)로 자동 배포되며, 워크플로 재실행 시 기존 중복 `github-pages` 아티팩트를 정리합니다.
-- 프론트엔드의 `frontend/src/api/staticApi.js`는 `cache: 'no-cache'`로 최신 JSON 스냅샷을 불러와 다차원 필터·검색·동적 키워드 연결망 재계산·브라우저 내 6대 챕터 보고서 생성까지 백엔드 없이 처리합니다.
+- 프론트엔드의 `frontend/src/api/staticApi.js`는 `cache: 'no-cache'`로 최신 JSON 스냅샷을 불러와 v3.0 비교분석 스튜디오·워크스페이스·워치리스트·클라이언트 보고서 생성까지 백엔드 없이 처리합니다.
 
 ---
 

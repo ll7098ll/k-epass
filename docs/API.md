@@ -7,24 +7,35 @@
 
 ---
 
-## 엔드포인트 목록 요약 (총 14개)
+## 엔드포인트 목록 요약 (v3.0)
 
 | 분류 | 메서드 | 경로 | 설명 |
 | :--- | :---: | :--- | :--- |
-| **수집** | `POST` | `/api/collect` | 활성 데이터군(최대 42개 채널) 병렬 수집 백그라운드 트리거 (중복 실행 방지) |
+| **수집** | `POST` | `/api/collect` | 활성 데이터군(42개 채널 + 선택형 Open API) 병렬 수집 백그라운드 트리거 |
 | **수집** | `GET` | `/api/collect/status` | 백그라운드 수집 진행 상태, 탐색 채널 수, 신규 건수, 다음 자동수집 시각 조회 |
-| **실시간** | `GET` | `/api/stream` | Server-Sent Events(`text/event-stream`) 실시간 수집·저장 이벤트 스트림 |
-| **오토세이브** | `GET` | `/api/autosave/config` | 실시간 자동수집 ON/OFF, 주기, 활성 데이터군, 구독자 수, 직전 실행 이력 조회 |
-| **오토세이브** | `POST` | `/api/autosave/config` | 실시간 자동수집 설정 변경 및 `APScheduler` 주기 즉시 반영 |
-| **오토세이브** | `GET` | `/api/autosave/history` | 최근 자동·수동 수집 실행 이력 목록 조회 (`limit`: 1~50) |
-| **문서** | `GET` | `/api/documents` | 정책 문서 다차원 필터링(12대 분야·5대 유형·지역·학교급·기간·검색)·정렬 조회 |
-| **문서** | `GET` | `/api/documents/{doc_id}` | 단일 정책 문서 전문 조회 (워드클라우드·연결망 드릴다운용) |
-| **분석** | `GET` | `/api/analytics/insights` | 키워드 워드클라우드, 동시출현 연결망(노드·엣지·군집·문서 노드), 사실 기반 인사이트 |
+| **헬스** | `GET` | `/api/channels/health` | 42개 채널별 최근 상태(`healthy`/`warning`/`error`), 성공률, 응답지연, 연속 실패 횟수 |
+| **첨부** | `POST` | `/api/attachments/enrich` | 미파싱 `.hwpx`/`.pdf` 첨부 공문서 일괄 텍스트 추출 및 FTS5 재색인 |
+| **실시간** | `GET` | `/api/stream` | SSE(`text/event-stream`) 실시간 수집·저장·`watch_alert` 알림 이벤트 스트림 |
+| **오토세이브** | `GET/POST` | `/api/autosave/config` | 실시간 자동수집 ON/OFF, 주기, 활성 데이터군 조회/변경 |
+| **오토세이브** | `GET` | `/api/autosave/history` | 최근 자동·수동 수집 실행 이력(`failed_sources` 포함) 조회 |
+| **문서** | `GET` | `/api/documents` | FTS5 전문 검색(`AND`/`-제외`/`"구문"`), 다차원 필터, `offset`/`limit`/`include_meta` 페이지네이션 |
+| **문서** | `GET` | `/api/documents/{doc_id}` | 단일 정책 문서 전문, 첨부 추출 본문 및 동일 이슈 스토리 묶음 조회 |
+| **문서** | `GET` | `/api/documents/{doc_id}/related` | TF-IDF 코사인 유사도 기반 연관·유사 정책 Top K 추천 |
+| **분석** | `GET` | `/api/analytics/insights` | 워드클라우드, 한·영 교차 동시출현 연결망, 급상승 의제(`burst_keywords`), 4대 시그널 |
+| **비교** | `GET` | `/api/analytics/compare/regions` | 전국 16개 시도교육청+교육부 × 11대 정책 확산 히트맵 및 최대 4개 지역 비교 |
+| **비교** | `GET` | `/api/analytics/compare/global` | 동일 실질 정책 영역 기준 국내 vs 해외(11개국·OECD·UNESCO·arXiv) 대조 |
+| **생애주기** | `GET` | `/api/analytics/lifecycle` | 5단계 정책 확산 타임라인(학술→국책연구→입법→중앙·시도→언론) |
+| **캘린더** | `GET` | `/api/calendar` | 자동 추출 시행·마감일 및 주요 입법·발표 정책 일정 조회 |
 | **분석** | `POST` | `/api/keywords/reindex` | 저장된 전체 문서의 12대 정책 영역 및 키워드 일괄 재분류·재색인 |
-| **통계** | `GET` | `/api/stats` | 대시보드 통계(총 건수, 국내/해외, 분야별, 지역별, 문서유형별, 오토세이브 상태) |
-| **보고서** | `POST` | `/api/reports/generate` | 테마·기간·문서유형 기반 6대 챕터(Ⅰ~Ⅵ) 사실 기반 동향 보고서 생성 및 저장 |
-| **보고서** | `GET` | `/api/reports` | 생성된 정책 동향 보고서 목록 조회 (최신순) |
-| **보고서** | `GET` | `/api/reports/{report_id}` | 특정 정책 동향 보고서 상세 내용 조회 |
+| **통계** | `GET` | `/api/stats` | 대시보드 통계(총 건수, 국내/해외, 첨부 파싱 수, FTS5 활성 여부, 분야/지역/학교급 집계) |
+| **보고서** | `POST` | `/api/reports/generate` | 테마·기간·문서유형·지역·선택 `doc_ids` 기반 6대 챕터(Ⅰ~Ⅵ) 보고서 생성 |
+| **보고서** | `GET/PATCH/DELETE` | `/api/reports/{report_id}` | 생성된 정책 동향 보고서 조회·인라인 수정·삭제 (`GET /api/reports` 목록 포함) |
+| **공문출력** | `GET` | `/api/reports/{report_id}/export` | 저장된 보고서를 네이티브 `.hwpx` / `.docx` / `.md` 파일로 즉시 다운로드 |
+| **워크스페이스** | `GET/POST/DELETE` | `/api/workspace/collections` | SQLite 퍼시스턴트 스크랩 폴더(컬렉션) CRUD |
+| **워크스페이스** | `GET/POST/PATCH/DELETE` | `/api/workspace/bookmarks` | 북마크·검토상태(`unread`/`reviewing`/`applied`)·메모 CRUD 및 `/sync` 일괄 이관 |
+| **워치리스트** | `GET/POST/PATCH/DELETE` | `/api/watch/rules` | 키워드·분야·지역·유형·영향도·Webhook 알림 규칙 CRUD |
+| **알림/RSS** | `GET/POST` | `/api/watch/notifications` & `/api/rss` | 매칭 알림 인박스 조회·전체 읽음 처리(`/read-all`) 및 맞춤 RSS 2.0 XML 피드 |
+| **로컬 AI** | `GET/POST` | `/api/ai/config`, `/test`, `/translate/{id}`, `/summarize/{id}`, `/ask` | 선택형 로컬 Ollama/LM Studio 설정·연결 점검·번역·4요소 요약·인용 강제 Q&A (기본 `none`) |
 
 ---
 

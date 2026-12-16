@@ -14,9 +14,13 @@ import {
   FolderKanban,
   Cloud,
   Network,
+  Flame,
+  GitBranch,
+  Calendar,
 } from 'lucide-react';
 import KeywordWordCloud from './KeywordWordCloud';
 import KeywordNetworkGraph from './KeywordNetworkGraph';
+import CompareStudio from './CompareStudio';
 import { Button } from '../ui/Button';
 import { Badge } from '../ui/Badge';
 import { AppSelect, SearchableSelect } from '../ui/Select';
@@ -67,7 +71,9 @@ export default function InsightsView({
   onFilterFeedByKeyword,
   onFilterFeedByCategory,
   onFilterFeedByRegion,
+  onFilterFeedByRegionCategory,
 }) {
+  const [studioTab, setStudioTab] = useState('overview'); // 'overview' | 'regions' | 'global' | 'lifecycle' | 'calendar'
   const [vizMode, setVizMode] = useState('wordcloud'); // 'wordcloud' | 'graph'
   const [selectedKeyword, setSelectedKeyword] = useState(null);
   const [selectedEdge, setSelectedEdge] = useState(null);
@@ -305,6 +311,44 @@ export default function InsightsView({
 
   return (
     <div className="flex flex-col gap-4.5">
+      {/* 0. 정책 인텔리전스 스튜디오 서브 탭 (키워드 · 16개 시도 비교 · 국내 vs 해외 · 생애주기 · 일정) */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--border-subtle)] pb-3">
+        <div
+          role="tablist"
+          aria-label="동향 및 비교 분석 모드"
+          className="inline-flex flex-wrap items-center gap-1 rounded-[11px] border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-1"
+        >
+          {[
+            { id: 'overview', label: '키워드 · 연결망', icon: Network },
+            { id: 'regions', label: '16개 시도 비교', icon: MapPin },
+            { id: 'global', label: '국내 vs 해외', icon: Globe2 },
+            { id: 'lifecycle', label: '정책 생애주기', icon: GitBranch },
+            { id: 'calendar', label: '정책 일정', icon: Calendar },
+          ].map((t) => {
+            const Icon = t.icon;
+            const active = studioTab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setStudioTab(t.id)}
+                className={cn(
+                  'inline-flex h-8 items-center gap-1.5 rounded-[8px] px-3 text-[12.5px] font-medium transition-all whitespace-nowrap',
+                  active
+                    ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] font-semibold shadow-[var(--shadow-xs)]'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                )}
+              >
+                <Icon size={13.5} className={active ? 'text-[var(--accent)]' : undefined} />
+                <span>{t.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       {/* 1. 분석 범위 필터 바 */}
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2">
@@ -367,7 +411,14 @@ export default function InsightsView({
         </div>
       </div>
 
-      {loading && !trends ? (
+      {studioTab !== 'overview' ? (
+        <CompareStudio
+          mode={studioTab}
+          selectedDaysAgo={selectedDaysAgo}
+          onOpenPolicyById={onOpenPolicyById}
+          onFilterFeedByRegionCategory={onFilterFeedByRegionCategory}
+        />
+      ) : loading && !trends ? (
         <InsightsSkeleton />
       ) : (
         <>
@@ -466,6 +517,108 @@ export default function InsightsView({
                 </div>
               </div>
             </div>
+
+            {/* 핵심 정책 시그널 카드 스트립 (백엔드 trends.signals 활성화) */}
+            {Array.isArray(trends?.signals) && trends.signals.length > 0 && (
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                {trends.signals.slice(0, 4).map((sig) => {
+                  const primaryKw = sig.related_keywords?.[0];
+                  const firstDocId = sig.doc_ids?.[0];
+                  const handleSignalClick = () => {
+                    if (primaryKw && nodes.some((n) => n.id === primaryKw)) {
+                      handleSelectKeyword(primaryKw);
+                    } else if (firstDocId && onOpenPolicyById) {
+                      onOpenPolicyById(firstDocId);
+                    }
+                  };
+                  return (
+                    <button
+                      key={sig.id}
+                      type="button"
+                      onClick={handleSignalClick}
+                      className="group flex flex-col gap-1.5 rounded-[14px] border border-[var(--border-default)] bg-[var(--bg-surface)] p-3.5 text-left shadow-[var(--shadow-xs)] transition-all hover:-translate-y-[1px] hover:border-[var(--accent-border)] hover:shadow-[var(--shadow-sm)]"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <Badge
+                          variant={sig.type === 'impact' ? 'alert' : sig.type === 'hub' ? 'signal' : 'accent'}
+                          size="xs"
+                        >
+                          {sig.badge}
+                        </Badge>
+                        {sig.metric && (
+                          <span className="text-[11.5px] font-bold text-[var(--text-secondary)] tabular-nums">
+                            {sig.metric}
+                          </span>
+                        )}
+                      </div>
+                      <div className="line-clamp-1 text-[13px] font-bold text-[var(--text-primary)] group-hover:text-[var(--accent)]">
+                        {sig.title}
+                      </div>
+                      <p className="line-clamp-2 text-[11.5px] leading-[1.55] text-[var(--text-muted)] text-pretty-ko">
+                        {sig.summary}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            {/* 급상승 의제 (Burst / Momentum) TOP 5 + SVG 스파크라인 */}
+            {Array.isArray(trends?.burst_keywords) && trends.burst_keywords.length > 0 && (
+              <div className="rounded-[14px] border border-[var(--border-default)] bg-[var(--bg-surface)] p-4 shadow-[var(--shadow-xs)] flex flex-col gap-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-[13px] font-bold text-[var(--text-primary)]">
+                    <Flame size={14} className="text-[var(--status-alert)]" />
+                    <span>급상승 정책 의제 (최근 7일 모멘텀)</span>
+                  </div>
+                  <span className="text-[11px] text-[var(--text-muted)]">클릭 시 키워드 상세 탐색</span>
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5">
+                  {trends.burst_keywords.slice(0, 5).map((b) => {
+                    const pts = Array.isArray(b.sparkline) && b.sparkline.length > 1 ? b.sparkline : [0, 1, 1, 2];
+                    const maxP = Math.max(...pts, 1);
+                    const poly = pts
+                      .map((v, i) => `${(i / (pts.length - 1)) * 64},${20 - (v / maxP) * 16}`)
+                      .join(' ');
+                    return (
+                      <button
+                        key={b.keyword}
+                        type="button"
+                        onClick={() => handleSelectKeyword(b.keyword)}
+                        className="flex flex-col gap-1.5 rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5 text-left transition-colors hover:border-[var(--accent-border)]"
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="truncate text-[12.5px] font-bold text-[var(--text-primary)]">
+                            #{b.keyword}
+                          </span>
+                          <Badge
+                            variant={b.momentum === 'new' || b.momentum === 'emerging' ? 'alert' : 'neutral'}
+                            size="xs"
+                            className="tabular-nums shrink-0"
+                          >
+                            {b.momentum === 'new' ? 'NEW' : `${b.wow_pct > 0 ? '+' : ''}${Math.round(b.wow_pct)}%`}
+                          </Badge>
+                        </div>
+                        <div className="flex items-end justify-between gap-2">
+                          <span className="text-[11px] text-[var(--text-muted)] tabular-nums">
+                            7일 {b.recent_7d}건 · 누적 {b.count}건
+                          </span>
+                          <svg width="66" height="22" viewBox="0 0 66 22" className="shrink-0 overflow-visible">
+                            <polyline
+                              fill="none"
+                              stroke="var(--accent)"
+                              strokeWidth="1.8"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              points={poly}
+                            />
+                          </svg>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </section>
 
           {/* 3. 키워드 클라우드 & 옵시디언 지식 연결망 스튜디오 */}
@@ -666,7 +819,7 @@ export default function InsightsView({
                   </div>
                 </div>
               )}
-            </section>
+          </section>
 
             {/* 우측: 주요 정책 + 지역별 현황 */}
             <section className="rounded-[16px] border border-[var(--border-default)] bg-[var(--bg-surface)] p-5 shadow-[var(--shadow-xs)] flex flex-col gap-4">
@@ -732,7 +885,7 @@ export default function InsightsView({
                   </div>
                 </div>
               )}
-            </section>
+          </section>
           </div>
         </>
       )}

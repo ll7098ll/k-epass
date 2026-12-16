@@ -1,10 +1,10 @@
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, Depends, HTTPException, BackgroundTasks, Query, Request
+from fastapi import FastAPI, Depends, HTTPException, BackgroundTasks, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse, Response as FastApiResponse
 from sqlalchemy.orm import Session
-from sqlalchemy import or_, desc, func, case
+from sqlalchemy import or_, and_, not_, desc, func, case
 from pydantic import BaseModel, Field
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.interval import IntervalTrigger
@@ -13,6 +13,8 @@ import os
 import json
 import datetime
 import threading
+import time
+import urllib.parse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Optional
 
@@ -24,17 +26,53 @@ from database import (
     PolicyReport,
     AutoCollectConfig,
     CollectionRun,
+    ChannelHealth,
+    WorkspaceCollection,
+    WorkspaceBookmark,
+    WatchRule,
+    WatchNotification,
+    AiProviderConfig,
     ALL_SOURCE_GROUPS,
     utc_now,
+    normalize_source_name,
+    parse_search_query,
+    search_fts5_ranked,
+    is_fts5_enabled,
+    rebuild_fts5_index,
 )
 from event_bus import event_bus
+from parsers.attachment_parser import (
+    fetch_and_extract_attachment,
+    find_matching_story_group,
+    make_story_group_id,
+)
 from scrapers.kr_scraper import KrMinistryOfficialScraper, get_all_16_regional_scrapers
 from scrapers.global_scraper import get_all_global_scrapers
 from scrapers.extended_scrapers import get_extended_scrapers, normalize_url, EXTENDED_SOURCES_REGISTRY
+from scrapers.open_api_scrapers import get_optional_openapi_scrapers
 from agents.translate_agent import TranslationAgent
-from agents.classifier_agent import ClassifierAgent, CATEGORIES
+from agents.classifier_agent import ClassifierAgent, CATEGORIES, SCHOOL_LEVELS
 from agents.report_agent import ReportAgent
 from agents.keyword_engine import analyze_keyword_landscape, extract_policy_keywords, clean_policy_text
+from agents.compare_engine import (
+    build_global_comparison,
+    build_policy_lifecycle,
+    build_regional_comparison,
+    find_related_policies,
+)
+from agents.watch_engine import (
+    build_rss_xml,
+    dispatch_webhook_async,
+    evaluate_watch_rule,
+    is_safe_webhook_url,
+)
+from agents.llm_adapter import (
+    answer_policy_rag,
+    summarize_4pulse_with_local_ai,
+    test_ai_connection,
+    translate_policy_with_local_ai,
+)
+from exporters.doc_exporter import export_report_to_docx_bytes, export_report_to_hwpx_bytes
 
 try:
     from dotenv import load_dotenv
@@ -139,8 +177,9 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=LOCAL_CORS_ORIGINS,
     allow_credentials=False,
-    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type"],
+    expose_headers=["X-Total-Count"],
 )
 
 init_db()
@@ -170,19 +209,93 @@ class AutoSaveConfigUpdate(BaseModel):
     enabled_groups: list[str] = Field(default_factory=lambda: list(ALL_SOURCE_GROUPS))
 
 
-def _serialize_doc(doc: PolicyDocument) -> dict:
-    """SSE 실시간 브로드캐스트용 PolicyDocument 직렬화 헬퍼"""
-    return {
+class ReportUpdatePayload(BaseModel):
+    title: Optional[str] = Field(default=None, min_length=1, max_length=500)
+    content: Optional[str] = Field(default=None, min_length=1)
+
+
+class CollectionCreatePayload(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    color: str = Field(default="#1d4ed8", max_length=30)
+    description: Optional[str] = Field(default="", max_length=300)
+
+
+class BookmarkUpsertPayload(BaseModel):
+    doc_id: int
+    collection_id: int = 1
+    status: str = Field(default="reviewing")  # unread | reviewing | applied
+    memo: str = Field(default="")
+    tags: str = Field(default="")
+
+
+class BookmarkPatchPayload(BaseModel):
+    collection_id: Optional[int] = None
+    status: Optional[str] = None
+    memo: Optional[str] = None
+    tags: Optional[str] = None
+
+
+class BookmarkSyncPayload(BaseModel):
+    doc_ids: list[int] = Field(default_factory=list)
+
+
+class WatchRuleCreatePayload(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    keywords: str = Field(default="", max_length=300)
+    category: str = Field(default="전체", max_length=100)
+    region: str = Field(default="전체", max_length=50)
+    doc_type: str = Field(default="전체", max_length=40)
+    impact_level: str = Field(default="전체", max_length=20)
+    webhook_url: Optional[str] = Field(default=None, max_length=500)
+    enabled: bool = True
+
+
+class WatchRulePatchPayload(BaseModel):
+    name: Optional[str] = None
+    keywords: Optional[str] = None
+    category: Optional[str] = None
+    region: Optional[str] = None
+    doc_type: Optional[str] = None
+    impact_level: Optional[str] = None
+    webhook_url: Optional[str] = None
+    enabled: Optional[bool] = None
+
+
+class AiConfigUpdatePayload(BaseModel):
+    provider: str = Field(default="none")  # none | ollama | openai_compat
+    base_url: str = Field(default="http://127.0.0.1:11434")
+    model_name: str = Field(default="qwen2.5:7b")
+    api_key: Optional[str] = None
+    enabled: bool = False
+    zero_ai_strict_mode: bool = False
+
+
+class AiAskPayload(BaseModel):
+    question: str = Field(..., min_length=2, max_length=500)
+    category: Optional[str] = None
+    region: Optional[str] = None
+    doc_type: Optional[str] = None
+
+
+def _serialize_doc(
+    doc: PolicyDocument,
+    search_snippet: Optional[str] = None,
+    story_peer_count: int = 0,
+) -> dict:
+    """API 및 SSE 실시간 브로드캐스트용 PolicyDocument 직렬화 헬퍼"""
+    payload = {
         "id": doc.id,
         "title": doc.title,
         "content": doc.content,
-        "source_name": doc.source_name,
+        "source_name": normalize_source_name(doc.source_name),
         "url": doc.url,
         "published_at": doc.published_at.isoformat() if doc.published_at else None,
         "lang": doc.lang,
         "translated_title": doc.translated_title,
         "translated_content": doc.translated_content,
         "category": doc.category,
+        "scope": doc.scope or ClassifierAgent.classify_scope(doc.source_name or "", doc.region or "", doc.lang or "ko"),
+        "secondary_categories": doc.secondary_categories,
         "keywords": doc.keywords,
         "region": doc.region,
         "department": doc.department,
@@ -190,24 +303,83 @@ def _serialize_doc(doc: PolicyDocument) -> dict:
         "summary_3lines": doc.summary_3lines,
         "attachment_url": doc.attachment_url,
         "attachment_name": doc.attachment_name,
+        "attachment_text": doc.attachment_text,
+        "attachment_parse_status": doc.attachment_parse_status or "none",
+        "story_group_id": doc.story_group_id,
+        "story_peer_count": story_peer_count,
+        "budget_text": doc.budget_text,
+        "deadline_date": doc.deadline_date,
         "impact_level": doc.impact_level,
+        "impact_score": doc.impact_score if doc.impact_score is not None else 50,
+        "impact_reasons": doc.impact_reasons,
         "target_audience": doc.target_audience,
         "analysis_source": doc.analysis_source,
         "is_sample": doc.is_sample,
         "doc_type": doc.doc_type or "press",
         "created_at": doc.created_at.isoformat() if doc.created_at else None,
     }
+    if search_snippet:
+        payload["search_snippet"] = search_snippet
+    return payload
 
 
 def _fetch_single_scraper(scraper):
-    """단일 스크레이퍼 실행 (병렬 I/O 수집용)"""
+    """단일 스크레이퍼 실행 (병렬 I/O 수집 + 응답시간 측정용)"""
     print(f"[Pipeline] Fetching real-time data from {scraper.source_name}...")
+    t0 = time.perf_counter()
+    doc_type = getattr(scraper, "doc_type", "press")
     try:
         items = scraper.fetch_latest()
-        return scraper.source_name, items, None
+        latency_ms = int((time.perf_counter() - t0) * 1000)
+        return scraper.source_name, doc_type, items, None, latency_ms
     except Exception as e:
+        latency_ms = int((time.perf_counter() - t0) * 1000)
         print(f"[Pipeline] Scraper {scraper.source_name} failed: {str(e)}")
-        return scraper.source_name, [], str(e)
+        return scraper.source_name, doc_type, [], str(e), latency_ms
+
+
+def _record_channel_health(
+    db: Session,
+    source_name: str,
+    doc_type: str,
+    status: str,
+    latency_ms: int,
+    fetched_count: int,
+    added_count: int = 0,
+    error_message: Optional[str] = None,
+) -> None:
+    """채널별 수집 상태·응답 지연·연속 실패 횟수를 channel_health 테이블에 기록합니다."""
+    now = utc_now()
+    norm_name = normalize_source_name(source_name)
+    rec = db.query(ChannelHealth).filter(ChannelHealth.source_name == norm_name).first()
+    if not rec:
+        rec = ChannelHealth(
+            source_name=norm_name,
+            doc_type=doc_type or "press",
+            total_runs=0,
+            total_successes=0,
+            consecutive_failures=0,
+        )
+        db.add(rec)
+    rec.doc_type = doc_type or rec.doc_type or "press"
+    rec.last_status = status
+    rec.last_run_at = now
+    rec.last_latency_ms = max(0, int(latency_ms))
+    rec.last_fetched_count = fetched_count
+    rec.last_added_count = added_count
+    rec.total_runs = (rec.total_runs or 0) + 1
+    if status == "ok":
+        rec.last_success_at = now
+        rec.consecutive_failures = 0
+        rec.total_successes = (rec.total_successes or 0) + 1
+        rec.last_error = None
+    else:
+        rec.consecutive_failures = (rec.consecutive_failures or 0) + 1
+        rec.last_error = (error_message or ("수집 항목 0건" if status == "empty" else "알 수 없는 오류"))[:500]
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
 
 
 def run_collection_pipeline(
@@ -234,6 +406,9 @@ def run_collection_pipeline(
         ])
     # 4. 4대 신규 데이터군 (국책연구기관, 교육언론, 정책·입법, 글로벌·학술)
     scrapers.extend(get_extended_scrapers(enabled_groups=active_groups, mock_mode=mock_mode))
+    # 5. 선택형 공공 입법·법령 Open API (OPEN_ASSEMBLY_API_KEY / LAW_GO_KR_OC 설정 시에만 자동 활성)
+    if "legislation" in active_groups:
+        scrapers.extend(get_optional_openapi_scrapers(mock_mode=False))
 
     total_sources = len(scrapers)
     with _collection_lock:
@@ -248,14 +423,24 @@ def run_collection_pipeline(
 
     # 1단계: 네트워크 I/O 병렬 수집 (SQLite 쓰기 경합 방지를 위해 수집과 저장 단계 분리)
     fetched_batches = []
+    channel_metrics: dict[str, dict] = {}
     completed = 0
     with ThreadPoolExecutor(max_workers=6) as executor:
         future_map = {executor.submit(_fetch_single_scraper, sc): sc for sc in scrapers}
         for future in as_completed(future_map):
-            source_name, raw_items, err = future.result()
+            source_name, doc_type, raw_items, err, latency_ms = future.result()
             completed += 1
             with _collection_lock:
                 _collection_state["scanned_sources"] = completed
+            status = "error" if err else ("ok" if raw_items else "empty")
+            channel_metrics[source_name] = {
+                "doc_type": doc_type,
+                "status": status,
+                "latency_ms": latency_ms,
+                "fetched_count": len(raw_items),
+                "added_count": 0,
+                "error": err,
+            }
             if err or not raw_items:
                 if failed_sources_out is not None:
                     failed_sources_out.append(source_name)
@@ -271,9 +456,24 @@ def run_collection_pipeline(
 
     new_docs_count = 0
     recent_cutoff = utc_now() - datetime.timedelta(days=14)
+    story_cutoff = utc_now() - datetime.timedelta(days=7)
 
-    # 2단계: 순차 중복 제거 · 규칙 기반 분류 · 건별 오토세이브 커밋 및 SSE 실시간 푸시
+    # 최근 7일 내 문서 캐시 (교차 출처 스토리 그룹핑용)
+    recent_story_rows = (
+        db.query(PolicyDocument.id, PolicyDocument.title, PolicyDocument.story_group_id)
+        .filter(PolicyDocument.published_at >= story_cutoff)
+        .order_by(desc(PolicyDocument.published_at))
+        .limit(250)
+        .all()
+    )
+    story_candidates: list[tuple[str, Optional[str]]] = [(r[1], r[2]) for r in recent_story_rows]
+
+    # 활성 워치리스트 알림 규칙 사전 로드
+    active_watch_rules = db.query(WatchRule).filter(WatchRule.enabled.is_(True)).all()
+
+    # 2단계: 순차 중복 제거 · 첨부 HWPX/PDF 파싱 · 스토리 그룹핑 · 규칙 기반 분류 · 건별 오토세이브 커밋
     for source_name, raw_items in fetched_batches:
+        norm_source = normalize_source_name(source_name)
         for item in raw_items:
             try:
                 clean_url = normalize_url(item.get("url", ""))
@@ -288,7 +488,7 @@ def run_collection_pipeline(
                 dup_title = (
                     db.query(PolicyDocument.id)
                     .filter(
-                        PolicyDocument.source_name == source_name,
+                        PolicyDocument.source_name == norm_source,
                         PolicyDocument.title == item["title"],
                         PolicyDocument.published_at >= recent_cutoff,
                     )
@@ -301,17 +501,37 @@ def run_collection_pipeline(
                 if getattr(pub_at, "tzinfo", None) is not None:
                     pub_at = pub_at.astimezone(datetime.timezone.utc).replace(tzinfo=None)
 
+                # 1-b. 첨부 공문서(.hwpx / .pdf) 텍스트 안전 추출 (mock 모드는 네트워크 호출 생략)
+                att_url = item.get("attachment_url")
+                att_name = item.get("attachment_name")
+                att_text = ""
+                att_status = "none"
+                if att_url and not mock_mode:
+                    parsed_att = fetch_and_extract_attachment(att_url, filename=att_name)
+                    att_status = parsed_att.get("status", "skipped")
+                    att_text = parsed_att.get("text", "")
+
+                # 1-c. 교차 출처 동일 정책 스토리 그룹 매칭
+                matched_gid = find_matching_story_group(item["title"], story_candidates)
+                if matched_gid:
+                    story_group_id = matched_gid
+                else:
+                    story_group_id = make_story_group_id(item["title"])
+
                 doc = PolicyDocument(
                     title=item["title"],
                     content=item["content"],
-                    source_name=source_name,
+                    source_name=norm_source,
                     url=clean_url,
                     published_at=pub_at,
                     lang=item.get("lang", "ko"),
                     region=item.get("region", "전국/중앙"),
                     department=item.get("department", "교육청/담당부서"),
-                    attachment_url=item.get("attachment_url"),
-                    attachment_name=item.get("attachment_name"),
+                    attachment_url=att_url,
+                    attachment_name=att_name,
+                    attachment_text=att_text or None,
+                    attachment_parse_status=att_status,
+                    story_group_id=story_group_id,
                     is_sample=bool(item.get("is_sample", False)),
                     doc_type=item.get("doc_type", "press"),
                 )
@@ -323,16 +543,28 @@ def run_collection_pipeline(
                 else:
                     doc.keywords = f"{doc.source_name}, 교육정책"
 
-                # 3. 규칙 기반 12대 영역 분류 및 원문 발췌
+                # 3. 규칙 기반 직교 12대 영역 분류 · 복합 영향도 · 원문/첨부 발췌 · 예산/일정 추출
                 analysis = classifier_agent.analyze_policy(
-                    doc.title, doc.content, doc.source_name, region=doc.region or "", lang=doc.lang or "ko"
+                    doc.title,
+                    doc.content,
+                    doc.source_name,
+                    region=doc.region or "",
+                    lang=doc.lang or "ko",
+                    attachment_text=att_text,
+                    doc_type=doc.doc_type or "press",
                 )
 
                 doc.category = analysis.get("category", "초중등교육")
+                doc.scope = analysis.get("scope", "central")
+                doc.secondary_categories = analysis.get("secondary_categories")
                 doc.school_level = analysis.get("school_level", "전체")
                 doc.summary_3lines = analysis.get("summary_3lines", "")
                 doc.impact_level = analysis.get("impact_level", "MEDIUM")
+                doc.impact_score = analysis.get("impact_score", 50)
+                doc.impact_reasons = analysis.get("impact_reasons")
                 doc.target_audience = analysis.get("target_audience", "학교, 교원, 학생")
+                doc.budget_text = analysis.get("budget_text")
+                doc.deadline_date = analysis.get("deadline_date")
                 doc.analysis_source = analysis.get("analysis_source", "rule")
                 if analysis.get("keywords"):
                     doc.keywords = analysis.get("keywords")
@@ -341,6 +573,9 @@ def run_collection_pipeline(
                 db.commit()
                 db.refresh(doc)
                 new_docs_count += 1
+                story_candidates.append((doc.title, doc.story_group_id))
+                if source_name in channel_metrics:
+                    channel_metrics[source_name]["added_count"] += 1
                 with _collection_lock:
                     _collection_state["added_count"] = new_docs_count
 
@@ -350,10 +585,56 @@ def run_collection_pipeline(
                     "added_so_far": new_docs_count,
                     "document": _serialize_doc(doc),
                 })
+
+                # 워치리스트 알림 규칙 매칭 -> 알림함 저장 + SSE watch_alert + 선택적 Webhook 발송
+                for rule in active_watch_rules:
+                    matched_reason = evaluate_watch_rule(doc, rule)
+                    if matched_reason:
+                        notif = WatchNotification(
+                            rule_id=rule.id,
+                            doc_id=doc.id,
+                            title=doc.translated_title or doc.title,
+                            source_name=doc.source_name,
+                            matched_reason=f"{rule.name} ({matched_reason})",
+                            is_read=False,
+                        )
+                        db.add(notif)
+                        db.commit()
+                        db.refresh(notif)
+                        event_bus.publish("watch_alert", {
+                            "notification_id": notif.id,
+                            "rule_id": rule.id,
+                            "rule_name": rule.name,
+                            "doc_id": doc.id,
+                            "title": notif.title,
+                            "source_name": doc.source_name,
+                            "matched_reason": notif.matched_reason,
+                        })
+                        if rule.webhook_url:
+                            dispatch_webhook_async(
+                                rule.webhook_url,
+                                title=notif.title,
+                                source_name=doc.source_name,
+                                url=doc.url,
+                                reason=notif.matched_reason,
+                            )
             except Exception as item_err:
                 db.rollback()
                 print(f"[Pipeline] Failed to save item '{item.get('title')}': {str(item_err)}")
                 continue
+
+    # 3단계: 42개 채널별 헬스 메트릭 영속화
+    for src_name, met in channel_metrics.items():
+        _record_channel_health(
+            db,
+            source_name=src_name,
+            doc_type=met["doc_type"],
+            status=met["status"],
+            latency_ms=met["latency_ms"],
+            fetched_count=met["fetched_count"],
+            added_count=met["added_count"],
+            error_message=met["error"],
+        )
 
     print(f"[Pipeline] Finished ({trigger}). Added: {new_docs_count} new documents.")
     return new_docs_count
@@ -568,10 +849,17 @@ def update_autosave_config(payload: AutoSaveConfigUpdate, db: Session = Depends(
 
 @app.get("/api/autosave/history")
 def get_autosave_history(limit: int = Query(20, ge=1, le=50), db: Session = Depends(get_db)):
-    """최근 자동/수동 수집 실행 이력 조회"""
+    """최근 자동/수동 수집 실행 이력 조회 (실패 채널 목록 포함)"""
     runs = db.query(CollectionRun).order_by(desc(CollectionRun.started_at)).limit(limit).all()
-    return [
-        {
+    results = []
+    for r in runs:
+        try:
+            failed_list = json.loads(r.failed_sources_json) if r.failed_sources_json else []
+            if not isinstance(failed_list, list):
+                failed_list = []
+        except Exception:
+            failed_list = []
+        results.append({
             "id": r.id,
             "trigger": r.trigger,
             "status": r.status,
@@ -580,10 +868,58 @@ def get_autosave_history(limit: int = Query(20, ge=1, le=50), db: Session = Depe
             "added_count": r.added_count,
             "scanned_sources": r.scanned_sources,
             "failed_count": r.failed_count,
+            "failed_sources": failed_list,
             "error_message": r.error_message,
-        }
-        for r in runs
-    ]
+        })
+    return results
+
+
+@app.get("/api/channels/health")
+def get_channels_health(db: Session = Depends(get_db)):
+    """42개 수집 채널의 실행 상태·성공률·응답지연·연속 실패 현황 조회"""
+    rows = db.query(ChannelHealth).order_by(
+        desc(ChannelHealth.consecutive_failures),
+        ChannelHealth.source_name.asc(),
+    ).all()
+    channels = []
+    healthy = 0
+    warning = 0
+    error_cnt = 0
+    for r in rows:
+        total_r = max(1, r.total_runs or 0)
+        success_rate = round(((r.total_successes or 0) / total_r) * 100, 1)
+        if r.last_status == "ok" and (r.consecutive_failures or 0) == 0:
+            health_level = "healthy"
+            healthy += 1
+        elif (r.consecutive_failures or 0) >= 3 or r.last_status == "error":
+            health_level = "error"
+            error_cnt += 1
+        else:
+            health_level = "warning"
+            warning += 1
+        channels.append({
+            "source_name": r.source_name,
+            "doc_type": r.doc_type,
+            "last_status": r.last_status,
+            "health_level": health_level,
+            "last_run_at": r.last_run_at.isoformat() if r.last_run_at else None,
+            "last_success_at": r.last_success_at.isoformat() if r.last_success_at else None,
+            "last_latency_ms": r.last_latency_ms or 0,
+            "last_fetched_count": r.last_fetched_count or 0,
+            "last_added_count": r.last_added_count or 0,
+            "consecutive_failures": r.consecutive_failures or 0,
+            "total_runs": r.total_runs or 0,
+            "success_rate": success_rate,
+            "last_error": r.last_error,
+        })
+    return {
+        "total_channels": TOTAL_CHANNEL_COUNT,
+        "monitored_count": len(channels),
+        "healthy_count": healthy,
+        "warning_count": warning,
+        "error_count": error_cnt,
+        "channels": channels,
+    }
 
 
 def _apply_document_filters(
@@ -592,8 +928,10 @@ def _apply_document_filters(
     region: Optional[str] = None,
     school_level: Optional[str] = None,
     doc_type: Optional[str] = None,
+    impact_level: Optional[str] = None,
     days_ago: Optional[int] = None,
     search: Optional[str] = None,
+    fts_doc_ids: Optional[list[int]] = None,
 ):
     """공통 정책 문서 다차원 필터 헬퍼 (/api/documents 및 /api/analytics/insights 공용)"""
     if category and category != "전체":
@@ -610,50 +948,100 @@ def _apply_document_filters(
             query = query.filter(PolicyDocument.region.like(f"%{region}%"))
     if school_level and school_level != "전체":
         query = query.filter(PolicyDocument.school_level == school_level)
+    if impact_level and impact_level != "전체":
+        query = query.filter(PolicyDocument.impact_level == impact_level.upper())
     if days_ago and days_ago > 0:
         cutoff = utc_now() - datetime.timedelta(days=days_ago)
         query = query.filter(PolicyDocument.published_at >= cutoff)
-    if search:
-        search_fmt = f"%{search}%"
-        query = query.filter(
-            or_(
-                PolicyDocument.title.ilike(search_fmt),
-                PolicyDocument.translated_title.ilike(search_fmt),
-                PolicyDocument.content.ilike(search_fmt),
-                PolicyDocument.keywords.ilike(search_fmt),
-                PolicyDocument.source_name.ilike(search_fmt),
-            )
-        )
+    if search and search.strip():
+        if fts_doc_ids is not None:
+            if not fts_doc_ids:
+                query = query.filter(PolicyDocument.id == -1)
+            else:
+                query = query.filter(PolicyDocument.id.in_(fts_doc_ids))
+        else:
+            positives, negatives = parse_search_query(search)
+            for term in positives:
+                fmt = f"%{term}%"
+                query = query.filter(
+                    or_(
+                        PolicyDocument.title.ilike(fmt),
+                        PolicyDocument.translated_title.ilike(fmt),
+                        PolicyDocument.content.ilike(fmt),
+                        PolicyDocument.attachment_text.ilike(fmt),
+                        PolicyDocument.keywords.ilike(fmt),
+                        PolicyDocument.source_name.ilike(fmt),
+                    )
+                )
+            for neg in negatives:
+                fmt = f"%{neg}%"
+                query = query.filter(
+                    not_(
+                        or_(
+                            PolicyDocument.title.ilike(fmt),
+                            PolicyDocument.content.ilike(fmt),
+                            PolicyDocument.keywords.ilike(fmt),
+                        )
+                    )
+                )
     return query
 
 
 @app.get("/api/documents")
 def get_documents(
+    response: Response,
     category: Optional[str] = None,
     region: Optional[str] = None,
     school_level: Optional[str] = None,
     doc_type: Optional[str] = None,
+    impact_level: Optional[str] = None,
     search: Optional[str] = None,
     days_ago: Optional[int] = None,
     sort_by: Optional[str] = "latest",
+    offset: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=200),
-    db: Session = Depends(get_db)
+    include_meta: bool = Query(False),
+    db: Session = Depends(get_db),
 ):
     """
-    수집된 정책 문서 다차원 필터링 및 검색 API (문서 유형, 기간 및 중요도 정렬 지원)
+    수집된 정책 문서 다차원 필터링 · FTS5 전문 검색 · 페이지네이션 API.
+    - 기본(include_meta=false): 하위 호환 리스트 반환 + X-Total-Count 헤더 제공
+    - include_meta=true: {items, total, offset, limit, has_more, fts5_used} 구조 반환
     """
+    fts_doc_ids: Optional[list[int]] = None
+    fts_snippets: dict[int, str] = {}
+    fts_scores: dict[int, float] = {}
+    fts_used = False
+
+    if search and search.strip():
+        fts_res = search_fts5_ranked(db, search.strip(), limit=1000)
+        if fts_res is not None:
+            fts_doc_ids, fts_snippets, fts_scores = fts_res
+            fts_used = True
+
     query = _apply_document_filters(
         db.query(PolicyDocument),
         category=category,
         region=region,
         school_level=school_level,
         doc_type=doc_type,
+        impact_level=impact_level,
         days_ago=days_ago,
         search=search,
+        fts_doc_ids=fts_doc_ids,
     )
 
+    total_count = query.count()
+    response.headers["X-Total-Count"] = str(total_count)
+
     # 정렬 기준 분기
-    if sort_by == "importance":
+    if sort_by == "relevance" and fts_used and fts_scores:
+        order_case = case(
+            *[(PolicyDocument.id == did, idx) for idx, did in enumerate(fts_doc_ids or [])],
+            else_=999999,
+        )
+        query = query.order_by(order_case.asc(), desc(PolicyDocument.published_at))
+    elif sort_by == "importance":
         importance_case = case(
             (PolicyDocument.impact_level == 'HIGH', 1),
             (PolicyDocument.impact_level == 'MEDIUM', 2),
@@ -665,17 +1053,134 @@ def get_documents(
     else:  # latest (기본값)
         query = query.order_by(desc(PolicyDocument.published_at))
 
-    docs = query.limit(limit).all()
-    return docs
+    docs = query.offset(offset).limit(limit).all()
+
+    # 스토리 그룹 동료 문서 수 일괄 조회 (교차 출처 관련 기사 배지 표시용)
+    group_ids = {d.story_group_id for d in docs if d.story_group_id}
+    peer_counts: dict[str, int] = {}
+    if group_ids:
+        rows = (
+            db.query(PolicyDocument.story_group_id, func.count(PolicyDocument.id))
+            .filter(PolicyDocument.story_group_id.in_(group_ids))
+            .group_by(PolicyDocument.story_group_id)
+            .all()
+        )
+        peer_counts = {gid: max(0, int(cnt) - 1) for gid, cnt in rows if gid}
+
+    serialized = [
+        _serialize_doc(
+            d,
+            search_snippet=fts_snippets.get(d.id),
+            story_peer_count=peer_counts.get(d.story_group_id or "", 0),
+        )
+        for d in docs
+    ]
+
+    if include_meta:
+        return {
+            "items": serialized,
+            "total": total_count,
+            "offset": offset,
+            "limit": limit,
+            "has_more": (offset + len(serialized)) < total_count,
+            "fts5_used": fts_used,
+        }
+    return serialized
 
 
 @app.get("/api/documents/{doc_id}")
 def get_document_detail(doc_id: int, db: Session = Depends(get_db)):
-    """단일 정책 문서 전문 조회 API (워드클라우드·연결망 드릴다운용)"""
+    """단일 정책 문서 전문 조회 API (워드클라우드·연결망 드릴다운 + 동일 스토리 관련 문서 포함)"""
     doc = db.query(PolicyDocument).filter(PolicyDocument.id == doc_id).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
-    return _serialize_doc(doc)
+    peers = []
+    if doc.story_group_id:
+        peer_rows = (
+            db.query(PolicyDocument)
+            .filter(
+                PolicyDocument.story_group_id == doc.story_group_id,
+                PolicyDocument.id != doc.id,
+            )
+            .order_by(desc(PolicyDocument.published_at))
+            .limit(5)
+            .all()
+        )
+        peers = [
+            {
+                "id": p.id,
+                "title": p.translated_title or p.title,
+                "source_name": normalize_source_name(p.source_name),
+                "doc_type": p.doc_type or "press",
+                "published_at": p.published_at.isoformat() if p.published_at else None,
+                "url": p.url,
+            }
+            for p in peer_rows
+        ]
+    data = _serialize_doc(doc, story_peer_count=len(peers))
+    data["related_story_docs"] = peers
+    return data
+
+
+@app.get("/api/documents/{doc_id}/related")
+def get_related_documents(
+    doc_id: int,
+    top_k: int = Query(5, ge=1, le=12),
+    db: Session = Depends(get_db),
+):
+    """TF-IDF 코사인 유사도 및 한·영 교차 개념 기반 유사·연관 정책 Top K 추천"""
+    doc = db.query(PolicyDocument).filter(PolicyDocument.id == doc_id).first()
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found")
+    corpus = db.query(PolicyDocument).order_by(desc(PolicyDocument.published_at)).limit(500).all()
+    return {"doc_id": doc_id, "related": find_related_policies(doc, corpus, top_k=top_k)}
+
+
+@app.get("/api/analytics/compare/regions")
+def get_regional_comparison_api(
+    regions: Optional[str] = Query(None, description="쉼표 구분 비교 시도 (최대 4개)"),
+    category: Optional[str] = Query(None),
+    keyword: Optional[str] = Query(None),
+    days_ago: Optional[int] = Query(None, ge=1, le=3650),
+    db: Session = Depends(get_db),
+):
+    """전국 16개 시도교육청(+교육부) × 11대 분야 확산 히트맵 및 최대 4개 지역 나란히 비교"""
+    query = db.query(PolicyDocument)
+    if days_ago and days_ago > 0:
+        query = query.filter(PolicyDocument.published_at >= utc_now() - datetime.timedelta(days=days_ago))
+    docs = query.order_by(desc(PolicyDocument.published_at)).limit(1000).all()
+    selected = [r.strip() for r in regions.split(",") if r.strip()] if regions else None
+    return build_regional_comparison(docs, selected_regions=selected, category=category, keyword=keyword)
+
+
+@app.get("/api/analytics/compare/global")
+def get_global_comparison_api(
+    domain: Optional[str] = Query(None),
+    keyword: Optional[str] = Query(None),
+    days_ago: Optional[int] = Query(None, ge=1, le=3650),
+    db: Session = Depends(get_db),
+):
+    """동일 실질 정책 영역 기준 국내 vs 해외 교육정책 대조 비교 보드"""
+    query = db.query(PolicyDocument)
+    if days_ago and days_ago > 0:
+        query = query.filter(PolicyDocument.published_at >= utc_now() - datetime.timedelta(days=days_ago))
+    docs = query.order_by(desc(PolicyDocument.published_at)).limit(1000).all()
+    return build_global_comparison(docs, domain=domain, keyword=keyword)
+
+
+@app.get("/api/analytics/lifecycle")
+def get_policy_lifecycle_api(
+    keyword: Optional[str] = Query(None),
+    category: Optional[str] = Query(None),
+    days_ago: Optional[int] = Query(None, ge=1, le=3650),
+    db: Session = Depends(get_db),
+):
+    """정책 생애주기 5레인 타임라인 (해외·학술 → 국책연구 → 입법 → 교육부·시도 → 언론)"""
+    query = db.query(PolicyDocument)
+    if days_ago and days_ago > 0:
+        query = query.filter(PolicyDocument.published_at >= utc_now() - datetime.timedelta(days=days_ago))
+    docs = query.order_by(desc(PolicyDocument.published_at)).limit(1000).all()
+    return build_policy_lifecycle(docs, keyword=keyword, category=category)
 
 
 @app.get("/api/analytics/insights")
@@ -750,6 +1255,70 @@ def reindex_policy_keywords(db: Session = Depends(get_db)):
     }
 
 
+@app.post("/api/attachments/enrich")
+def enrich_existing_attachments(
+    limit: int = Query(20, ge=1, le=100),
+    db: Session = Depends(get_db),
+):
+    """
+    이미 저장된 첨부파일(.hwpx / .pdf) 보유 문서 중 미파싱 문서를 일괄 파싱하여
+    attachment_text · summary_3lines · budget_text · deadline_date · FTS5 색인을 보강합니다.
+    """
+    targets = (
+        db.query(PolicyDocument)
+        .filter(
+            PolicyDocument.attachment_url.isnot(None),
+            PolicyDocument.attachment_url != "",
+            or_(
+                PolicyDocument.attachment_parse_status.is_(None),
+                PolicyDocument.attachment_parse_status == "none",
+            ),
+        )
+        .order_by(desc(PolicyDocument.published_at))
+        .limit(limit)
+        .all()
+    )
+    parsed_cnt = 0
+    failed_cnt = 0
+    skipped_cnt = 0
+    for doc in targets:
+        res = fetch_and_extract_attachment(doc.attachment_url, filename=doc.attachment_name)
+        status = res.get("status", "skipped")
+        doc.attachment_parse_status = status
+        if status == "parsed" and res.get("text"):
+            doc.attachment_text = res["text"]
+            analysis = classifier_agent.analyze_policy(
+                doc.title or "",
+                doc.content or "",
+                doc.source_name or "",
+                region=doc.region or "",
+                lang=doc.lang or "ko",
+                attachment_text=res["text"],
+            )
+            if analysis.get("summary_3lines"):
+                doc.summary_3lines = analysis["summary_3lines"]
+            if analysis.get("budget_text"):
+                doc.budget_text = analysis["budget_text"]
+            if analysis.get("deadline_date"):
+                doc.deadline_date = analysis["deadline_date"]
+            if doc.school_level in (None, "", "전체") and analysis.get("school_level") != "전체":
+                doc.school_level = analysis["school_level"]
+            parsed_cnt += 1
+        elif status == "failed":
+            failed_cnt += 1
+        else:
+            skipped_cnt += 1
+    db.commit()
+    if parsed_cnt > 0:
+        rebuild_fts5_index(db)
+    return {
+        "scanned": len(targets),
+        "parsed": parsed_cnt,
+        "failed": failed_cnt,
+        "skipped": skipped_cnt,
+    }
+
+
 @app.get("/api/stats")
 def get_stats(db: Session = Depends(get_db)):
     """
@@ -758,6 +1327,12 @@ def get_stats(db: Session = Depends(get_db)):
     total_docs = db.query(func.count(PolicyDocument.id)).scalar() or 0
     korean_docs = db.query(func.count(PolicyDocument.id)).filter(PolicyDocument.lang == "ko").scalar() or 0
     global_docs = db.query(func.count(PolicyDocument.id)).filter(PolicyDocument.lang != "ko").scalar() or 0
+    parsed_attachments = (
+        db.query(func.count(PolicyDocument.id))
+        .filter(PolicyDocument.attachment_parse_status == "parsed")
+        .scalar()
+        or 0
+    )
 
     # 카테고리별 집계
     cat_counts = db.query(PolicyDocument.category, func.count(PolicyDocument.id)).group_by(PolicyDocument.category).all()
@@ -774,14 +1349,22 @@ def get_stats(db: Session = Depends(get_db)):
         key = dtype or "press"
         doc_types[key] = doc_types.get(key, 0) + cnt
 
+    # 학교급별 집계
+    lvl_counts = db.query(PolicyDocument.school_level, func.count(PolicyDocument.id)).group_by(PolicyDocument.school_level).all()
+    school_levels = {lvl or "전체": cnt for lvl, cnt in lvl_counts}
+
     cfg = db.query(AutoCollectConfig).filter(AutoCollectConfig.id == 1).first()
 
     return {
         "total_count": total_docs,
         "korean_count": korean_docs,
         "global_count": global_docs,
+        "parsed_attachments_count": parsed_attachments,
+        "fts5_enabled": is_fts5_enabled(),
         "categories": categories,
         "available_categories": CATEGORIES,
+        "available_school_levels": SCHOOL_LEVELS,
+        "school_levels": school_levels,
         "regions": regions,
         "doc_types": doc_types,
         "total_channels": TOTAL_CHANNEL_COUNT,
@@ -798,35 +1381,82 @@ def generate_report_api(
     theme: Optional[str] = Query("전체 종합"),
     days_ago: Optional[int] = Query(None, ge=1, le=3650),
     doc_type: Optional[str] = Query(None),
-    db: Session = Depends(get_db)
+    region: Optional[str] = Query(None),
+    school_level: Optional[str] = Query(None),
+    doc_ids: Optional[str] = Query(None, description="스크랩 컬렉션 맞춤 보고서용 문서 ID 쉼표 목록"),
+    date_from: Optional[str] = Query(None, description="시작일 YYYY-MM-DD"),
+    date_to: Optional[str] = Query(None, description="종료일 YYYY-MM-DD"),
+    db: Session = Depends(get_db),
 ):
     """
-    수집 문서를 기반으로 인사이트 · 키워드 연결망 · 현황 집계 보고서를 생성하는 API
+    수집 문서를 기반으로 인사이트 · 키워드 연결망 · 전기 대비 증감 · 현황 집계 보고서를 생성하는 API
     """
-    query = db.query(PolicyDocument)
-    if doc_type and doc_type != "전체":
-        if doc_type == "press":
-            query = query.filter(or_(PolicyDocument.doc_type == "press", PolicyDocument.doc_type.is_(None)))
-        else:
-            query = query.filter(PolicyDocument.doc_type == doc_type)
-    if days_ago and days_ago > 0:
-        cutoff = utc_now() - datetime.timedelta(days=days_ago)
-        query = query.filter(PolicyDocument.published_at >= cutoff)
+    prev_documents = None
+    explicit_ids: list[int] = []
+    if doc_ids:
+        for tok in doc_ids.split(","):
+            tok = tok.strip()
+            if tok.isdigit():
+                explicit_ids.append(int(tok))
 
-    if theme and theme != "전체 종합":
-        query = query.filter(
-            or_(
-                PolicyDocument.category.ilike(f"%{theme}%"),
-                PolicyDocument.title.ilike(f"%{theme}%"),
-                PolicyDocument.keywords.ilike(f"%{theme}%")
-            )
+    if explicit_ids:
+        documents = (
+            db.query(PolicyDocument)
+            .filter(PolicyDocument.id.in_(explicit_ids))
+            .order_by(desc(PolicyDocument.published_at))
+            .all()
         )
+    else:
+        query = _apply_document_filters(
+            db.query(PolicyDocument),
+            doc_type=doc_type,
+            region=region,
+            school_level=school_level,
+            days_ago=days_ago,
+        )
+        if date_from:
+            try:
+                query = query.filter(PolicyDocument.published_at >= datetime.datetime.fromisoformat(date_from))
+            except ValueError:
+                pass
+        if date_to:
+            try:
+                dt_end = datetime.datetime.fromisoformat(date_to) + datetime.timedelta(days=1)
+                query = query.filter(PolicyDocument.published_at < dt_end)
+            except ValueError:
+                pass
 
-    documents = query.order_by(desc(PolicyDocument.published_at)).limit(150).all()
+        if theme and theme != "전체 종합":
+            query = query.filter(
+                or_(
+                    PolicyDocument.category.ilike(f"%{theme}%"),
+                    PolicyDocument.secondary_categories.ilike(f"%{theme}%"),
+                    PolicyDocument.title.ilike(f"%{theme}%"),
+                    PolicyDocument.keywords.ilike(f"%{theme}%"),
+                )
+            )
 
-    # 테마에 해당하는 문서가 너무 적을 경우 동일 기간/전체 최신 문서로 보충
-    if len(documents) < 5:
-        documents = db.query(PolicyDocument).order_by(desc(PolicyDocument.published_at)).limit(100).all()
+        documents = query.order_by(desc(PolicyDocument.published_at)).limit(150).all()
+
+        # 직전 동기간 비교 데이터 조회 (days_ago 지정 시)
+        if days_ago and days_ago > 0:
+            now_dt = utc_now()
+            prev_end = now_dt - datetime.timedelta(days=days_ago)
+            prev_start = prev_end - datetime.timedelta(days=days_ago)
+            prev_q = _apply_document_filters(
+                db.query(PolicyDocument),
+                doc_type=doc_type,
+                region=region,
+                school_level=school_level,
+            ).filter(
+                PolicyDocument.published_at >= prev_start,
+                PolicyDocument.published_at < prev_end,
+            )
+            prev_documents = prev_q.limit(150).all()
+
+        # 테마에 해당하는 문서가 너무 적을 경우 동일 기간/전체 최신 문서로 보충
+        if len(documents) < 5:
+            documents = db.query(PolicyDocument).order_by(desc(PolicyDocument.published_at)).limit(100).all()
 
     if not documents:
         raise HTTPException(
@@ -834,12 +1464,25 @@ def generate_report_api(
             detail="수집된 정책 문서가 없습니다. 먼저 데이터 동기화(/api/collect)를 실행해 주세요."
         )
 
-    period_label = f" · 최근 {days_ago}일" if days_ago else ""
-    report_title_theme = f"{theme or '전체 종합'}{period_label}"
+    suffixes = []
+    if explicit_ids:
+        suffixes.append(f"선택 {len(documents)}건")
+    if region and region != "전체":
+        suffixes.append(region)
+    if doc_type and doc_type != "전체":
+        doc_type_map = {"press": "보도자료", "research": "국책연구", "media": "교육언론", "legislation": "정책·입법", "academic": "해외·학술"}
+        suffixes.append(doc_type_map.get(doc_type, doc_type))
+    if school_level and school_level != "전체":
+        suffixes.append(school_level)
+    if days_ago:
+        suffixes.append(f"최근 {days_ago}일")
+    scope_suffix = (" · " + " / ".join(suffixes)) if suffixes else ""
+    report_title_theme = f"{theme or '전체 종합'}{scope_suffix}"
 
     report_md, report_source = report_agent.generate_report_with_source(
         documents,
         theme=report_title_theme,
+        prev_documents=prev_documents,
     )
 
     today_str = datetime.date.today().strftime("%Y-%m-%d")
@@ -854,6 +1497,40 @@ def generate_report_api(
     db.refresh(report)
 
     return report
+
+
+@app.get("/api/reports/{report_id}/export")
+def export_report_file(
+    report_id: int,
+    format: str = Query("hwpx", pattern="^(hwpx|docx|md)$"),
+    db: Session = Depends(get_db),
+):
+    """저장된 보고서를 네이티브 공문서(.hwpx / .docx / .md)로 즉시 내려받습니다."""
+    report = db.query(PolicyReport).filter(PolicyReport.id == report_id).first()
+    if not report:
+        raise HTTPException(status_code=404, detail="Report not found")
+
+    safe_base = "".join(ch if ch.isalnum() or ch in ("-", "_", " ", "[", "]") else "_" for ch in (report.title or f"report_{report_id}")).strip() or f"report_{report_id}"
+    filename = f"{safe_base}.{format}"
+    quoted_fn = urllib.parse.quote(filename)
+
+    if format == "hwpx":
+        raw = export_report_to_hwpx_bytes(report.title, report.report_date, report.content)
+        media = "application/hwp+zip"
+    elif format == "docx":
+        raw = export_report_to_docx_bytes(report.title, report.report_date, report.content)
+        media = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    else:
+        raw = (report.content or "").encode("utf-8")
+        media = "text/markdown; charset=utf-8"
+
+    return FastApiResponse(
+        content=raw,
+        media_type=media,
+        headers={
+            "Content-Disposition": f"attachment; filename=\"K-EPASS_report.{format}\"; filename*=UTF-8''{quoted_fn}"
+        },
+    )
 
 
 @app.get("/api/reports")
@@ -874,6 +1551,604 @@ def get_report_detail(report_id: int, db: Session = Depends(get_db)):
     if not report:
         raise HTTPException(status_code=404, detail="Report not found")
     return report
+
+
+@app.patch("/api/reports/{report_id}")
+def update_report(report_id: int, payload: ReportUpdatePayload, db: Session = Depends(get_db)):
+    """특정 리포트의 제목 또는 본문을 수정합니다."""
+    report = db.query(PolicyReport).filter(PolicyReport.id == report_id).first()
+    if not report:
+        raise HTTPException(status_code=404, detail="Report not found")
+    if payload.title is not None:
+        report.title = payload.title.strip()
+    if payload.content is not None:
+        report.content = payload.content
+    db.commit()
+    db.refresh(report)
+    return report
+
+
+@app.delete("/api/reports/{report_id}")
+def delete_report(report_id: int, db: Session = Depends(get_db)):
+    """특정 리포트를 아카이브에서 삭제합니다."""
+    report = db.query(PolicyReport).filter(PolicyReport.id == report_id).first()
+    if not report:
+        raise HTTPException(status_code=404, detail="Report not found")
+    db.delete(report)
+    db.commit()
+    return {"deleted": True, "id": report_id}
+
+
+# ==============================================================================
+# M3: 실무자 워크스페이스 (SQLite 영속 스크랩 컬렉션 · 메모 · 검토 상태)
+# ==============================================================================
+@app.get("/api/workspace/collections")
+def list_workspace_collections(db: Session = Depends(get_db)):
+    cols = db.query(WorkspaceCollection).order_by(WorkspaceCollection.id.asc()).all()
+    counts = dict(
+        db.query(WorkspaceBookmark.collection_id, func.count(WorkspaceBookmark.id))
+        .group_by(WorkspaceBookmark.collection_id)
+        .all()
+    )
+    return [
+        {
+            "id": c.id,
+            "name": c.name,
+            "color": c.color,
+            "description": c.description or "",
+            "count": counts.get(c.id, 0),
+            "created_at": c.created_at.isoformat() if c.created_at else None,
+        }
+        for c in cols
+    ]
+
+
+@app.post("/api/workspace/collections")
+def create_workspace_collection(payload: CollectionCreatePayload, db: Session = Depends(get_db)):
+    col = WorkspaceCollection(
+        name=payload.name.strip(),
+        color=payload.color.strip() or "#1d4ed8",
+        description=(payload.description or "").strip(),
+    )
+    db.add(col)
+    db.commit()
+    db.refresh(col)
+    return {
+        "id": col.id,
+        "name": col.name,
+        "color": col.color,
+        "description": col.description or "",
+        "count": 0,
+        "created_at": col.created_at.isoformat() if col.created_at else None,
+    }
+
+
+@app.delete("/api/workspace/collections/{collection_id}")
+def delete_workspace_collection(collection_id: int, db: Session = Depends(get_db)):
+    if collection_id == 1:
+        raise HTTPException(status_code=400, detail="기본 보관함은 삭제할 수 없습니다.")
+    col = db.query(WorkspaceCollection).filter(WorkspaceCollection.id == collection_id).first()
+    if not col:
+        raise HTTPException(status_code=404, detail="Collection not found")
+    db.query(WorkspaceBookmark).filter(WorkspaceBookmark.collection_id == collection_id).update({"collection_id": 1})
+    db.delete(col)
+    db.commit()
+    return {"deleted": True, "id": collection_id}
+
+
+@app.get("/api/workspace/bookmarks")
+def list_workspace_bookmarks(
+    collection_id: Optional[int] = Query(None),
+    status: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+):
+    q = db.query(WorkspaceBookmark)
+    if collection_id is not None:
+        q = q.filter(WorkspaceBookmark.collection_id == collection_id)
+    if status and status != "전체":
+        q = q.filter(WorkspaceBookmark.status == status)
+    bms = q.order_by(desc(WorkspaceBookmark.updated_at)).all()
+    if not bms:
+        return []
+    doc_ids = [b.doc_id for b in bms]
+    doc_map = {d.id: d for d in db.query(PolicyDocument).filter(PolicyDocument.id.in_(doc_ids)).all()}
+    result = []
+    for b in bms:
+        doc = doc_map.get(b.doc_id)
+        if not doc:
+            continue
+        item = _serialize_doc(doc)
+        item["workspace"] = {
+            "bookmark_id": b.id,
+            "collection_id": b.collection_id,
+            "status": b.status,
+            "memo": b.memo or "",
+            "tags": b.tags or "",
+            "updated_at": b.updated_at.isoformat() if b.updated_at else None,
+        }
+        result.append(item)
+    return result
+
+
+@app.post("/api/workspace/bookmarks")
+def upsert_workspace_bookmark(payload: BookmarkUpsertPayload, db: Session = Depends(get_db)):
+    doc = db.query(PolicyDocument).filter(PolicyDocument.id == payload.doc_id).first()
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found")
+    safe_status = payload.status if payload.status in ("unread", "reviewing", "applied") else "reviewing"
+    bm = db.query(WorkspaceBookmark).filter(WorkspaceBookmark.doc_id == payload.doc_id).first()
+    if not bm:
+        bm = WorkspaceBookmark(
+            doc_id=payload.doc_id,
+            collection_id=payload.collection_id or 1,
+            status=safe_status,
+            memo=payload.memo,
+            tags=payload.tags,
+        )
+        db.add(bm)
+    else:
+        bm.collection_id = payload.collection_id or bm.collection_id or 1
+        bm.status = safe_status
+        bm.memo = payload.memo
+        bm.tags = payload.tags
+        bm.updated_at = utc_now()
+    db.commit()
+    db.refresh(bm)
+    out = _serialize_doc(doc)
+    out["workspace"] = {
+        "bookmark_id": bm.id,
+        "collection_id": bm.collection_id,
+        "status": bm.status,
+        "memo": bm.memo or "",
+        "tags": bm.tags or "",
+        "updated_at": bm.updated_at.isoformat() if bm.updated_at else None,
+    }
+    return out
+
+
+@app.patch("/api/workspace/bookmarks/{doc_id}")
+def patch_workspace_bookmark(doc_id: int, payload: BookmarkPatchPayload, db: Session = Depends(get_db)):
+    bm = db.query(WorkspaceBookmark).filter(WorkspaceBookmark.doc_id == doc_id).first()
+    if not bm:
+        raise HTTPException(status_code=404, detail="Bookmark not found")
+    if payload.collection_id is not None:
+        bm.collection_id = payload.collection_id
+    if payload.status is not None and payload.status in ("unread", "reviewing", "applied"):
+        bm.status = payload.status
+    if payload.memo is not None:
+        bm.memo = payload.memo
+    if payload.tags is not None:
+        bm.tags = payload.tags
+    bm.updated_at = utc_now()
+    db.commit()
+    db.refresh(bm)
+    return {
+        "doc_id": bm.doc_id,
+        "collection_id": bm.collection_id,
+        "status": bm.status,
+        "memo": bm.memo or "",
+        "tags": bm.tags or "",
+        "updated_at": bm.updated_at.isoformat() if bm.updated_at else None,
+    }
+
+
+@app.delete("/api/workspace/bookmarks/{doc_id}")
+def delete_workspace_bookmark(doc_id: int, db: Session = Depends(get_db)):
+    bm = db.query(WorkspaceBookmark).filter(WorkspaceBookmark.doc_id == doc_id).first()
+    if not bm:
+        return {"deleted": False, "doc_id": doc_id}
+    db.delete(bm)
+    db.commit()
+    return {"deleted": True, "doc_id": doc_id}
+
+
+@app.post("/api/workspace/bookmarks/sync")
+def sync_local_bookmarks(payload: BookmarkSyncPayload, db: Session = Depends(get_db)):
+    """구버전 localStorage 북마크 ID 목록을 SQLite workspace_bookmarks로 1회 안전 이관합니다."""
+    added = 0
+    for did in payload.doc_ids[:200]:
+        exists = db.query(WorkspaceBookmark.id).filter(WorkspaceBookmark.doc_id == did).first()
+        if exists:
+            continue
+        doc_exists = db.query(PolicyDocument.id).filter(PolicyDocument.id == did).first()
+        if not doc_exists:
+            continue
+        db.add(WorkspaceBookmark(doc_id=did, collection_id=1, status="reviewing"))
+        added += 1
+    db.commit()
+    return {"synced": added}
+
+
+# ==============================================================================
+# M3: 워치리스트 알림 규칙 · 알림함 · 맞춤 RSS 2.0 · 정책 일정 캘린더
+# ==============================================================================
+@app.get("/api/watch/rules")
+def list_watch_rules(db: Session = Depends(get_db)):
+    rules = db.query(WatchRule).order_by(desc(WatchRule.created_at)).all()
+    return [
+        {
+            "id": r.id,
+            "name": r.name,
+            "keywords": r.keywords or "",
+            "category": r.category or "전체",
+            "region": r.region or "전체",
+            "doc_type": r.doc_type or "전체",
+            "impact_level": r.impact_level or "전체",
+            "has_webhook": bool(r.webhook_url),
+            "enabled": bool(r.enabled),
+            "created_at": r.created_at.isoformat() if r.created_at else None,
+        }
+        for r in rules
+    ]
+
+
+@app.post("/api/watch/rules")
+def create_watch_rule(payload: WatchRuleCreatePayload, db: Session = Depends(get_db)):
+    wh = (payload.webhook_url or "").strip() or None
+    if wh and not is_safe_webhook_url(wh):
+        raise HTTPException(status_code=400, detail="Webhook URL은 공개 HTTPS 주소만 허용됩니다.")
+    rule = WatchRule(
+        name=payload.name.strip(),
+        keywords=payload.keywords.strip(),
+        category=payload.category or "전체",
+        region=payload.region or "전체",
+        doc_type=payload.doc_type or "전체",
+        impact_level=payload.impact_level or "전체",
+        webhook_url=wh,
+        enabled=payload.enabled,
+    )
+    db.add(rule)
+    db.commit()
+    db.refresh(rule)
+
+    # 기존 최근 50건 중 즉시 매칭 건수도 함께 계산해 피드백 제공
+    recent_docs = db.query(PolicyDocument).order_by(desc(PolicyDocument.published_at)).limit(50).all()
+    matched_now = 0
+    for d in recent_docs:
+        reason = evaluate_watch_rule(d, rule)
+        if reason:
+            matched_now += 1
+            if matched_now <= 3:
+                db.add(WatchNotification(
+                    rule_id=rule.id,
+                    doc_id=d.id,
+                    title=d.translated_title or d.title,
+                    source_name=normalize_source_name(d.source_name),
+                    matched_reason=f"{rule.name} ({reason})",
+                    is_read=False,
+                ))
+    if matched_now > 0:
+        db.commit()
+
+    return {
+        "id": rule.id,
+        "name": rule.name,
+        "keywords": rule.keywords,
+        "category": rule.category,
+        "region": rule.region,
+        "doc_type": rule.doc_type,
+        "impact_level": rule.impact_level,
+        "has_webhook": bool(rule.webhook_url),
+        "enabled": bool(rule.enabled),
+        "matched_recent_count": matched_now,
+    }
+
+
+@app.patch("/api/watch/rules/{rule_id}")
+def patch_watch_rule(rule_id: int, payload: WatchRulePatchPayload, db: Session = Depends(get_db)):
+    rule = db.query(WatchRule).filter(WatchRule.id == rule_id).first()
+    if not rule:
+        raise HTTPException(status_code=404, detail="Watch rule not found")
+    if payload.name is not None:
+        rule.name = payload.name.strip()
+    if payload.keywords is not None:
+        rule.keywords = payload.keywords.strip()
+    if payload.category is not None:
+        rule.category = payload.category
+    if payload.region is not None:
+        rule.region = payload.region
+    if payload.doc_type is not None:
+        rule.doc_type = payload.doc_type
+    if payload.impact_level is not None:
+        rule.impact_level = payload.impact_level
+    if payload.webhook_url is not None:
+        wh = payload.webhook_url.strip() or None
+        if wh and not is_safe_webhook_url(wh):
+            raise HTTPException(status_code=400, detail="Webhook URL은 공개 HTTPS 주소만 허용됩니다.")
+        rule.webhook_url = wh
+    if payload.enabled is not None:
+        rule.enabled = payload.enabled
+    db.commit()
+    db.refresh(rule)
+    return {"id": rule.id, "enabled": bool(rule.enabled), "name": rule.name}
+
+
+@app.delete("/api/watch/rules/{rule_id}")
+def delete_watch_rule(rule_id: int, db: Session = Depends(get_db)):
+    rule = db.query(WatchRule).filter(WatchRule.id == rule_id).first()
+    if not rule:
+        raise HTTPException(status_code=404, detail="Watch rule not found")
+    db.query(WatchNotification).filter(WatchNotification.rule_id == rule_id).delete()
+    db.delete(rule)
+    db.commit()
+    return {"deleted": True, "id": rule_id}
+
+
+@app.get("/api/watch/notifications")
+def list_watch_notifications(limit: int = Query(30, ge=1, le=100), db: Session = Depends(get_db)):
+    rows = db.query(WatchNotification).order_by(desc(WatchNotification.created_at)).limit(limit).all()
+    unread_count = db.query(func.count(WatchNotification.id)).filter(WatchNotification.is_read.is_(False)).scalar() or 0
+    return {
+        "unread_count": unread_count,
+        "items": [
+            {
+                "id": n.id,
+                "rule_id": n.rule_id,
+                "doc_id": n.doc_id,
+                "title": n.title,
+                "source_name": n.source_name,
+                "matched_reason": n.matched_reason,
+                "is_read": bool(n.is_read),
+                "created_at": n.created_at.isoformat() if n.created_at else None,
+            }
+            for n in rows
+        ],
+    }
+
+
+@app.post("/api/watch/notifications/read-all")
+def mark_all_notifications_read(db: Session = Depends(get_db)):
+    db.query(WatchNotification).filter(WatchNotification.is_read.is_(False)).update({"is_read": True})
+    db.commit()
+    return {"ok": True}
+
+
+@app.get("/api/rss")
+def get_custom_rss_feed(
+    rule_id: Optional[int] = Query(None),
+    category: Optional[str] = Query(None),
+    region: Optional[str] = Query(None),
+    doc_type: Optional[str] = Query(None),
+    search: Optional[str] = Query(None),
+    limit: int = Query(30, ge=1, le=100),
+    db: Session = Depends(get_db),
+):
+    """워치리스트 규칙 또는 다차원 필터 조건에 맞는 표준 RSS 2.0 XML 피드를 발행합니다."""
+    feed_title = "K-EPASS 교육정책 실시간 피드"
+    if rule_id is not None:
+        rule = db.query(WatchRule).filter(WatchRule.id == rule_id).first()
+        if not rule:
+            raise HTTPException(status_code=404, detail="Watch rule not found")
+        feed_title = f"K-EPASS 워치리스트 · {rule.name}"
+        candidates = db.query(PolicyDocument).order_by(desc(PolicyDocument.published_at)).limit(300).all()
+        docs = [d for d in candidates if evaluate_watch_rule(d, rule) is not None][:limit]
+    else:
+        q = _apply_document_filters(
+            db.query(PolicyDocument),
+            category=category,
+            region=region,
+            doc_type=doc_type,
+            search=search,
+        )
+        docs = q.order_by(desc(PolicyDocument.published_at)).limit(limit).all()
+    xml_text = build_rss_xml(docs, feed_title=feed_title)
+    return FastApiResponse(content=xml_text, media_type="application/rss+xml; charset=utf-8")
+
+
+@app.get("/api/calendar")
+def get_policy_calendar(
+    days_window: int = Query(90, ge=7, le=365),
+    db: Session = Depends(get_db),
+):
+    """시행/마감 기준일(deadline_date)이 추출된 문서 + 최근 주요 정책(HIGH/입법)을 일정 캘린더 형식으로 반환합니다."""
+    deadline_docs = (
+        db.query(PolicyDocument)
+        .filter(PolicyDocument.deadline_date.isnot(None), PolicyDocument.deadline_date != "")
+        .order_by(PolicyDocument.deadline_date.asc())
+        .limit(60)
+        .all()
+    )
+    cutoff = utc_now() - datetime.timedelta(days=days_window)
+    milestone_docs = (
+        db.query(PolicyDocument)
+        .filter(
+            PolicyDocument.published_at >= cutoff,
+            or_(PolicyDocument.impact_level == "HIGH", PolicyDocument.doc_type == "legislation"),
+        )
+        .order_by(desc(PolicyDocument.published_at))
+        .limit(60)
+        .all()
+    )
+
+    events = []
+    seen_keys = set()
+    for d in deadline_docs:
+        key = (d.id, "deadline")
+        seen_keys.add(key)
+        events.append({
+            "doc_id": d.id,
+            "date": d.deadline_date,
+            "kind": "deadline",
+            "label": "시행·마감 기준일",
+            "title": d.translated_title or d.title,
+            "source_name": normalize_source_name(d.source_name),
+            "region": d.region,
+            "category": d.category,
+            "impact_level": d.impact_level,
+            "budget_text": d.budget_text,
+        })
+    for d in milestone_docs:
+        pub_str = d.published_at.strftime("%Y-%m-%d") if d.published_at else ""
+        if not pub_str:
+            continue
+        events.append({
+            "doc_id": d.id,
+            "date": pub_str,
+            "kind": "legislation" if d.doc_type == "legislation" else "high_impact",
+            "label": "입법·법령" if d.doc_type == "legislation" else "주요 정책 발표",
+            "title": d.translated_title or d.title,
+            "source_name": normalize_source_name(d.source_name),
+            "region": d.region,
+            "category": d.category,
+            "impact_level": d.impact_level,
+            "budget_text": d.budget_text,
+        })
+
+    events.sort(key=lambda e: (e["date"], 0 if e["kind"] == "deadline" else 1), reverse=True)
+    return {
+        "deadline_count": len(deadline_docs),
+        "total_events": len(events),
+        "events": events[:80],
+    }
+
+
+# ==============================================================================
+# M4: 선택형(Opt-in) 로컬 AI (Ollama / LM Studio) · 번역 · 4요소 요약 · RAG Q&A
+# ==============================================================================
+def _get_or_create_ai_config(db: Session) -> AiProviderConfig:
+    cfg = db.query(AiProviderConfig).filter(AiProviderConfig.id == 1).first()
+    if not cfg:
+        cfg = AiProviderConfig(
+            id=1,
+            provider="none",
+            base_url="http://127.0.0.1:11434",
+            model_name="qwen2.5:7b",
+            enabled=False,
+            zero_ai_strict_mode=False,
+        )
+        db.add(cfg)
+        db.commit()
+        db.refresh(cfg)
+    return cfg
+
+
+@app.get("/api/ai/config")
+def get_ai_config(db: Session = Depends(get_db)):
+    cfg = _get_or_create_ai_config(db)
+    return {
+        "provider": cfg.provider,
+        "base_url": cfg.base_url,
+        "model_name": cfg.model_name,
+        "has_api_key": bool(cfg.api_key),
+        "enabled": bool(cfg.enabled),
+        "zero_ai_strict_mode": bool(cfg.zero_ai_strict_mode),
+        "updated_at": cfg.updated_at.isoformat() if cfg.updated_at else None,
+    }
+
+
+@app.post("/api/ai/config")
+def update_ai_config(payload: AiConfigUpdatePayload, db: Session = Depends(get_db)):
+    cfg = _get_or_create_ai_config(db)
+    prov = payload.provider if payload.provider in ("none", "ollama", "openai_compat") else "none"
+    cfg.provider = prov
+    cfg.base_url = (payload.base_url or "http://127.0.0.1:11434").strip()
+    cfg.model_name = (payload.model_name or "qwen2.5:7b").strip()
+    if payload.api_key is not None:
+        cfg.api_key = payload.api_key.strip() or None
+    cfg.enabled = bool(payload.enabled) and prov != "none"
+    cfg.zero_ai_strict_mode = bool(payload.zero_ai_strict_mode)
+    cfg.updated_at = utc_now()
+    db.commit()
+    db.refresh(cfg)
+    return {
+        "provider": cfg.provider,
+        "base_url": cfg.base_url,
+        "model_name": cfg.model_name,
+        "has_api_key": bool(cfg.api_key),
+        "enabled": bool(cfg.enabled),
+        "zero_ai_strict_mode": bool(cfg.zero_ai_strict_mode),
+    }
+
+
+@app.post("/api/ai/test")
+def test_ai_provider_connection(payload: Optional[AiConfigUpdatePayload] = None, db: Session = Depends(get_db)):
+    cfg = _get_or_create_ai_config(db)
+    prov = payload.provider if payload else cfg.provider
+    url = payload.base_url if payload else cfg.base_url
+    key = payload.api_key if (payload and payload.api_key is not None) else cfg.api_key
+    return test_ai_connection(prov, url, api_key=key)
+
+
+@app.post("/api/ai/translate/{doc_id}")
+def translate_document_local_ai(doc_id: int, db: Session = Depends(get_db)):
+    doc = db.query(PolicyDocument).filter(PolicyDocument.id == doc_id).first()
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found")
+    cfg = _get_or_create_ai_config(db)
+    try:
+        res = translate_policy_with_local_ai(doc, cfg)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"로컬 AI 번역 호출 실패: {exc}")
+
+    doc.translated_title = res["translated_title"]
+    doc.translated_content = res["translated_content"]
+    doc.analysis_source = "local_llm"
+    db.commit()
+    db.refresh(doc)
+    return _serialize_doc(doc)
+
+
+@app.post("/api/ai/summarize/{doc_id}")
+def summarize_document_local_ai(doc_id: int, db: Session = Depends(get_db)):
+    doc = db.query(PolicyDocument).filter(PolicyDocument.id == doc_id).first()
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found")
+    cfg = _get_or_create_ai_config(db)
+    try:
+        res = summarize_4pulse_with_local_ai(doc, cfg)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"로컬 AI 요약 호출 실패: {exc}")
+
+    doc.summary_3lines = res["summary_4pulse"]
+    doc.analysis_source = "local_llm"
+    db.commit()
+    db.refresh(doc)
+    return _serialize_doc(doc)
+
+
+@app.post("/api/ai/ask")
+def ask_policy_assistant(payload: AiAskPayload, db: Session = Depends(get_db)):
+    """
+    로컬 정책 RAG 질의응답 (근거 문서 [#ID] 인용 강제).
+    로컬 AI가 꺼져 있거나 순수 사실 모드일 경우, FTS5 기반 결정론적 원문 추출 브리핑을 반환합니다.
+    """
+    cfg = _get_or_create_ai_config(db)
+    # 질문에서 핵심 토큰 추출하여 FTS5 또는 LIKE 검색으로 상위 6건 근거 문서 검색
+    q_tokens = extract_policy_keywords(payload.question, max_keywords=4)
+    search_terms = q_tokens if q_tokens else [payload.question.strip()[:30]]
+
+    candidate_ids: list[int] = []
+    for term in search_terms:
+        fts = search_fts5_ranked(db, term, limit=25)
+        if fts is not None:
+            for did in fts[0]:
+                if did not in candidate_ids:
+                    candidate_ids.append(did)
+
+    base_q = _apply_document_filters(
+        db.query(PolicyDocument),
+        category=payload.category,
+        region=payload.region,
+        doc_type=payload.doc_type,
+    )
+    if candidate_ids:
+        docs = base_q.filter(PolicyDocument.id.in_(candidate_ids[:30])).order_by(desc(PolicyDocument.published_at)).limit(6).all()
+    else:
+        or_clauses = []
+        for term in search_terms:
+            fmt = f"%{term}%"
+            or_clauses.extend([
+                PolicyDocument.title.ilike(fmt),
+                PolicyDocument.content.ilike(fmt),
+                PolicyDocument.keywords.ilike(fmt),
+            ])
+        docs = base_q.filter(or_(*or_clauses)).order_by(desc(PolicyDocument.published_at)).limit(6).all() if or_clauses else []
+
+    return answer_policy_rag(payload.question.strip(), docs, cfg)
 
 
 # ==============================================================================

@@ -85,3 +85,12 @@ export const POLICY_REGIONS = [
   { value: '제주', label: '제주' },
   { value: '해외', label: '해외·국제기구' },
 ];
+
+export const SCHOOL_LEVEL_OPTIONS = [
+  { value: '전체', label: '모든 학교급' },
+  { value: '유아/보육', label: '유아·보육' },
+  { value: '초등', label: '초등' },
+  { value: '중고등', label: '중·고등' },
+  { value: '대학/고등교육', label: '대학·고등' },
+  { value: '평생/직업', label: '평생·직업' },
+];

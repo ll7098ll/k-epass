@@ -134,6 +134,19 @@ DOMAIN_LEXICON: dict[str, list[str]] = {
     "School Policy": ["independent schools", "public schools", "school reform", "school funding"],
 }
 
+# 한·영 교차 언어 개념 매핑 (국내-해외 정책 연결망 브리지 & 글로벌 비교 공용)
+CROSS_LINGUAL_EQUIVALENTS: dict[str, str] = {
+    "Higher Education": "대학",
+    "Early Childhood": "영유아·보육",
+    "Teacher Policy": "교원",
+    "Skills & Vocational": "직업계고",
+    "Student Assessment": "학력평가",
+    "Education Equity": "교육격차",
+    "Deep Learning": "AI",
+    "School Policy": "교육과정",
+    "STEM": "수업혁신",
+}
+
 # 컴파일된 도메인 사전 및 변형어 -> 대표명 역색인
 _COMPILED_LEXICON: list[tuple[str, re.Pattern]] = []
 _VARIANT_TO_CANONICAL: dict[str, str] = {}
@@ -620,12 +633,21 @@ def analyze_keyword_landscape(
             "doc_type_distribution": [],
             "regional_top": [],
             "timeline": [],
+            "burst_keywords": [],
             "high_impact_docs": [],
             "generated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         }
 
-    now_naive = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
-    recent_14d_cutoff = now_naive - datetime.timedelta(days=14)
+    # 최신 문서 기준일(또는 현재 시각) 기준으로 Burst(급상승) 윈도우 계산
+    doc_dts: list[datetime.datetime] = []
+    for doc in docs:
+        pdt = _doc_attr(doc, "published_at")
+        if isinstance(pdt, datetime.datetime):
+            doc_dts.append(pdt.astimezone(datetime.timezone.utc).replace(tzinfo=None) if pdt.tzinfo else pdt)
+    anchor_dt = max(doc_dts) if doc_dts else datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+    recent_14d_cutoff = anchor_dt - datetime.timedelta(days=14)
+    recent_7d_cutoff = anchor_dt - datetime.timedelta(days=7)
+    baseline_35d_cutoff = anchor_dt - datetime.timedelta(days=35)
 
     doc_keywords_map: dict[int, list[str]] = {}
     doc_brief_map: dict[int, dict[str, Any]] = {}
@@ -633,6 +655,9 @@ def analyze_keyword_landscape(
     kw_doc_ids: dict[str, list[int]] = defaultdict(list)
     kw_dates: dict[str, list[str]] = defaultdict(list)
     kw_recent_count: Counter[str] = Counter()
+    kw_recent_7d: Counter[str] = Counter()
+    kw_baseline_28d: Counter[str] = Counter()
+    kw_day_buckets: dict[str, Counter[int]] = defaultdict(Counter)
     kw_category_counts: dict[str, Counter[str]] = defaultdict(Counter)
     pair_doc_ids: dict[tuple[str, str], list[int]] = defaultdict(list)
     pair_dates: dict[tuple[str, str], list[str]] = defaultdict(list)
@@ -694,7 +719,18 @@ def analyze_keyword_landscape(
             kws = extract_policy_keywords(raw_title, content, category=category, lang=lang, max_keywords=6)
         doc_keywords_map[doc_id] = kws
 
-        is_recent = isinstance(pub_at, datetime.datetime) and pub_at >= recent_14d_cutoff
+        pub_naive = None
+        if isinstance(pub_at, datetime.datetime):
+            pub_naive = pub_at.astimezone(datetime.timezone.utc).replace(tzinfo=None) if pub_at.tzinfo else pub_at
+        is_recent = pub_naive is not None and pub_naive >= recent_14d_cutoff
+        is_recent_7d = pub_naive is not None and pub_naive >= recent_7d_cutoff
+        is_baseline_28d = pub_naive is not None and baseline_35d_cutoff <= pub_naive < recent_7d_cutoff
+        day_bucket = None
+        if pub_naive is not None:
+            age_days = max(0, (anchor_dt - pub_naive).days)
+            if age_days < 28:
+                day_bucket = 6 - min(6, age_days // 4)  # 7-point 4-day bucket sparkline (0=oldest .. 6=newest)
+
         for kw in kws:
             kw_doc_ids[kw].append(doc_id)
             kw_category_counts[kw][category] += 1
@@ -702,6 +738,12 @@ def analyze_keyword_landscape(
                 kw_dates[kw].append(pub_date)
             if is_recent:
                 kw_recent_count[kw] += 1
+            if is_recent_7d:
+                kw_recent_7d[kw] += 1
+            elif is_baseline_28d:
+                kw_baseline_28d[kw] += 1
+            if day_bucket is not None:
+                kw_day_buckets[kw][day_bucket] += 1
 
         for u, v in combinations(sorted(set(kws)), 2):
             pair_doc_ids[(u, v)].append(doc_id)
@@ -765,6 +807,25 @@ def analyze_keyword_landscape(
     raw_edges.sort(key=lambda e: (-e["weight"], -e["strength"], e["source"], e["target"]))
     edges = raw_edges[:effective_max_edges]
 
+    # 한·영 교차 언어 온톨로지 브리지 엣지 자동 보강 (국내-해외 고립 해소)
+    existing_edge_keys = {(e["source"], e["target"]) for e in edges} | {(e["target"], e["source"]) for e in edges}
+    for en_term, ko_term in CROSS_LINGUAL_EQUIVALENTS.items():
+        if en_term in top_set and ko_term in top_set and (en_term, ko_term) not in existing_edge_keys:
+            combined_dids = (kw_doc_ids[en_term][:10] + kw_doc_ids[ko_term][:10])[:20]
+            edges.append({
+                "id": f"{en_term}__{ko_term}",
+                "source": en_term,
+                "target": ko_term,
+                "weight": max(1, min(node_counts[en_term], node_counts[ko_term])),
+                "strength": 0.65,
+                "first_seen": min((kw_dates.get(en_term, []) + kw_dates.get(ko_term, [])) or [""]),
+                "last_seen": max((kw_dates.get(en_term, []) + kw_dates.get(ko_term, [])) or [""]),
+                "doc_ids": combined_dids,
+                "sample_docs": [doc_brief_map[d] for d in combined_dids[:5] if d in doc_brief_map],
+                "edge_type": "cross_lingual",
+            })
+            existing_edge_keys.add((en_term, ko_term))
+
     # 노드별 차수 및 가중 연결 중심성 계산
     degree_counter: Counter[str] = Counter()
     weighted_deg: dict[str, float] = defaultdict(float)
@@ -798,6 +859,28 @@ def analyze_keyword_landscape(
         top_docs = [doc_brief_map[d] for d in dids[:8] if d in doc_brief_map]
 
         k_dates = kw_dates.get(kw, [])
+        r7 = kw_recent_7d.get(kw, 0)
+        b28 = kw_baseline_28d.get(kw, 0)
+        baseline_weekly = round(b28 / 4.0, 2)
+        if b28 == 0 and r7 >= 2:
+            wow_pct = 100.0 * r7
+            burst_z = round(min(5.0, r7 * 1.1), 2)
+            momentum = "new"
+        elif baseline_weekly > 0:
+            wow_pct = round(((r7 - baseline_weekly) / baseline_weekly) * 100.0, 1)
+            burst_z = round((r7 - baseline_weekly) / math.sqrt(baseline_weekly + 0.5), 2)
+            if r7 >= 2 and (burst_z >= 0.9 or wow_pct >= 50.0):
+                momentum = "emerging"
+            elif wow_pct <= -40.0:
+                momentum = "cooling"
+            else:
+                momentum = "steady"
+        else:
+            wow_pct = 0.0
+            burst_z = 0.0
+            momentum = "steady"
+        sparkline = [kw_day_buckets[kw].get(i, 0) for i in range(7)]
+
         node_obj = {
             "id": kw,
             "label": kw,
@@ -810,6 +893,13 @@ def analyze_keyword_landscape(
             "cluster": cid,
             "category": dom_cat,
             "recent_count": kw_recent_count.get(kw, 0),
+            "recent_7d": r7,
+            "baseline_weekly": baseline_weekly,
+            "wow_pct": wow_pct,
+            "burst_z": burst_z,
+            "momentum": momentum,
+            "sparkline": sparkline,
+            "cross_lingual_pair": CROSS_LINGUAL_EQUIVALENTS.get(kw),
             "first_seen": min(k_dates) if k_dates else "",
             "last_seen": max(k_dates) if k_dates else "",
             "bridge_score": 0.0,
@@ -829,6 +919,8 @@ def analyze_keyword_landscape(
             "cluster": cid,
             "category": dom_cat,
             "recent_count": node_obj["recent_count"],
+            "momentum": momentum,
+            "burst_z": burst_z,
             "related": node_obj["related"][:4],
             "doc_ids": dids[:40],
             "top_docs": top_docs,
@@ -1062,6 +1154,25 @@ def analyze_keyword_landscape(
             "doc_ids": [],
         })
 
+    burst_candidates = [
+        {
+            "keyword": n["label"],
+            "category": n["category"],
+            "count": n["count"],
+            "recent_7d": n["recent_7d"],
+            "baseline_weekly": n["baseline_weekly"],
+            "wow_pct": n["wow_pct"],
+            "burst_z": n["burst_z"],
+            "momentum": n["momentum"],
+            "sparkline": n["sparkline"],
+            "doc_ids": n["doc_ids"][:8],
+        }
+        for n in nodes
+        if n["recent_7d"] >= 2 or n["momentum"] in ("emerging", "new")
+    ]
+    burst_candidates.sort(key=lambda x: (-x["burst_z"], -x["recent_7d"], -x["count"]))
+    burst_keywords = burst_candidates[:8]
+
     return {
         "total_docs": total_docs,
         "korean_count": korean_count,
@@ -1070,6 +1181,7 @@ def analyze_keyword_landscape(
         "unique_keyword_count": len(kw_doc_ids),
         "headline": headline,
         "signals": signals,
+        "burst_keywords": burst_keywords,
         "wordcloud": wordcloud,
         "network": {
             "nodes": nodes,

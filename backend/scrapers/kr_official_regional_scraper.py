@@ -1,9 +1,12 @@
 import requests
 import urllib3
+import urllib.parse
 import re
 import datetime
 from bs4 import BeautifulSoup
 from scrapers.base_scraper import BaseScraper
+from scrapers.extended_scrapers import is_noisy_rss_item
+from parsers.attachment_parser import extract_article_body_from_html, parse_korean_date
 import xml.etree.ElementTree as ET
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
@@ -61,8 +64,54 @@ class KrOfficialRegionalScraper(BaseScraper):
         # 2. Fallback: 공식 언론 배포 피드
         return self._scrape_fallback()
 
+    def _fetch_official_detail(
+        self,
+        detail_url: str,
+        origin: str,
+        title: str,
+        fallback_content: str,
+        headers: dict | None = None,
+    ) -> tuple[str, datetime.datetime | None, str | None, str | None]:
+        """시도교육청 보도자료 상세 페이지에서 본문 · 실제 게시일 · 첨부 공문서 링크를 추출합니다."""
+        body = ""
+        pub_dt = None
+        att_url = None
+        att_name = None
+        try:
+            r_det = requests.get(
+                detail_url,
+                headers=headers or BROWSER_HEADERS,
+                verify=False,
+                timeout=6,
+            )
+            if r_det.status_code == 200:
+                html_txt = r_det.text
+                body = extract_article_body_from_html(html_txt, title=title)
+                s_det = BeautifulSoup(html_txt, "html.parser")
+                # 상세 페이지 메타 영역에서 실제 등록일 탐색
+                for meta_el in s_det.select(".date, .reg_date, .info, .view_info, th, td, dd, span"):
+                    txt = meta_el.get_text(" ", strip=True)
+                    if len(txt) <= 40:
+                        parsed_dt = parse_korean_date(txt)
+                        if parsed_dt is not None:
+                            pub_dt = parsed_dt
+                            break
+                # 공식 첨부파일(.hwpx/.pdf/fileDown) 탐색
+                f_link = s_det.select_one(
+                    'a[href*="nttFileDownload"], a[href*="fileDown"], a[href*="download"], '
+                    'a[href$=".hwpx"], a[href$=".pdf"], a[href$=".hwp"]'
+                )
+                if f_link:
+                    f_href = (f_link.get("href") or "").strip()
+                    if f_href and not f_href.lower().startswith("javascript"):
+                        att_url = urllib.parse.urljoin(origin, f_href)
+                        att_name = f_link.get_text(" ", strip=True) or None
+        except Exception:
+            pass
+        return (body if len(body) >= 40 else fallback_content), pub_dt, att_url, att_name
+
     def _scrape_gyeonggi(self) -> list[dict]:
-        """경기도교육청(goe.go.kr) 공식 보도자료 게시판 파싱 (첨부파일 .hwpx 지원)"""
+        """경기도교육청(goe.go.kr) 공식 보도자료 게시판 파싱 (본문·실제등록일·첨부 .hwpx 지원)"""
         url = "https://www.goe.go.kr/goe/na/ntt/selectNttList.do?mi=10102&bbsId=1922"
         r = requests.get(url, headers=BROWSER_HEADERS, verify=False, timeout=10)
         if r.status_code != 200:
@@ -77,29 +126,19 @@ class KrOfficialRegionalScraper(BaseScraper):
             if not ntt_sn or len(title) < 5:
                 continue
 
+            row_ctx = a.parent.get_text(" ", strip=True) if a.parent else ""
+            list_dt = parse_korean_date(row_ctx)
             detail_url = f"https://www.goe.go.kr/goe/na/ntt/selectNttInfo.do?mi=10102&bbsId=1922&nttSn={ntt_sn}"
-            
-            # 첨부파일 및 본문 가져오기 (가벼운 단일 요청)
-            attachment_url = None
-            attachment_name = None
-            content = f"[{self.office_name} 공식 보도자료] {title}\n경기도교육청 공식 홈페이지에서 세부 추진 계획 및 공문서를 확인하실 수 있습니다."
-            try:
-                r_det = requests.get(detail_url, headers=BROWSER_HEADERS, verify=False, timeout=5)
-                if r_det.status_code == 200:
-                    s_det = BeautifulSoup(r_det.text, 'html.parser')
-                    f_link = s_det.select_one('a[href*="nttFileDownload"], a[href*="download"]')
-                    if f_link:
-                        f_href = f_link.get('href', '')
-                        attachment_url = f"https://www.goe.go.kr{f_href}" if f_href.startswith('/') else f_href
-                        attachment_name = f_link.get_text(strip=True)
-            except Exception:
-                pass
+            fallback = f"[{self.office_name} 공식 보도자료] {title}\n경기도교육청 공식 홈페이지에서 세부 추진 계획 및 공문서를 확인하실 수 있습니다."
+            content, det_dt, attachment_url, attachment_name = self._fetch_official_detail(
+                detail_url, "https://www.goe.go.kr/", title, fallback
+            )
 
             results.append({
                 "title": title,
                 "content": content,
                 "url": detail_url,
-                "published_at": datetime.datetime.now(),
+                "published_at": det_dt or list_dt or datetime.datetime.now(),
                 "lang": "ko",
                 "region": self.region,
                 "department": f"{self.office_name} 대변인실",
@@ -109,7 +148,7 @@ class KrOfficialRegionalScraper(BaseScraper):
         return results
 
     def _scrape_seoul(self) -> list[dict]:
-        """서울특별시교육청(enews.sen.go.kr) 공식 보도자료 파싱"""
+        """서울특별시교육청(enews.sen.go.kr) 공식 보도자료 파싱 (상세 본문·실제 등록일·첨부 포함)"""
         url = "https://enews.sen.go.kr/news/list.do?step1=3&step2=1"
         r = requests.get(url, headers=BROWSER_HEADERS, verify=False, timeout=25)
         if r.status_code != 200:
@@ -119,8 +158,9 @@ class KrOfficialRegionalScraper(BaseScraper):
         seen = set()
 
         for a in soup.select('a[href*="/news/view.do"]'):
-            title = a.get_text(strip=True)
-            title = re.sub(r'^\d+\s*', '', title)
+            raw_text = a.get_text(" ", strip=True)
+            list_dt = parse_korean_date(raw_text) or parse_korean_date(a.parent.get_text(" ", strip=True) if a.parent else "")
+            title = re.sub(r'^\d+\s*', '', raw_text)
             title = re.sub(r'\d{4}\.\d+\.\d+.*$', '', title)
             title = re.sub(r'\s+', ' ', title).strip()
             if not title or len(title) < 5 or title in seen:
@@ -128,24 +168,28 @@ class KrOfficialRegionalScraper(BaseScraper):
             seen.add(title)
             href = a.get('href', '')
             detail_url = f"https://enews.sen.go.kr{href}" if href.startswith('/') else href
+            fallback = f"[{self.office_name} 공식 보도자료] {title}\n서울특별시교육청 서울교육소식 공식 보도자료실에서 상세 소식을 제공합니다."
+            content, det_dt, att_url, att_name = self._fetch_official_detail(
+                detail_url, "https://enews.sen.go.kr/", title, fallback
+            )
 
             results.append({
                 "title": title,
-                "content": f"[{self.office_name} 공식 보도자료] {title}\n서울특별시교육청 서울교육소식 공식 보도자료실에서 상세 소식을 제공합니다.",
+                "content": content,
                 "url": detail_url,
-                "published_at": datetime.datetime.now(),
+                "published_at": det_dt or list_dt or datetime.datetime.now(),
                 "lang": "ko",
                 "region": self.region,
                 "department": f"{self.office_name} 대변인",
-                "attachment_url": None,
-                "attachment_name": None
+                "attachment_url": att_url,
+                "attachment_name": att_name
             })
             if len(results) >= 4:
                 break
         return results
 
     def _scrape_incheon(self) -> list[dict]:
-        """인천광역시교육청(ice.go.kr) 공식 보도자료 파싱"""
+        """인천광역시교육청(ice.go.kr) 공식 보도자료 파싱 (상세 본문·실제 등록일·첨부 포함)"""
         url = "https://www.ice.go.kr/ice/na/ntt/selectNttList.do?mi=11620&bbsId=1519"
         r = requests.get(url, headers=BROWSER_HEADERS, verify=False, timeout=10)
         if r.status_code != 200:
@@ -155,28 +199,33 @@ class KrOfficialRegionalScraper(BaseScraper):
 
         for a in soup.select('a.nttInfoBtn, a[data-id]')[:4]:
             ntt_sn = a.get('data-id')
-            title = a.get('title') or a.get_text(strip=True)
-            title = re.sub(r'^\d{4}\.\s*\d+\.\s*\d+\.\s*[월화수목금토일]\.\s*', '', title)
+            raw_title = a.get('title') or a.get_text(strip=True)
+            list_dt = parse_korean_date(raw_title) or parse_korean_date(a.parent.get_text(" ", strip=True) if a.parent else "")
+            title = re.sub(r'^\d{4}\.\s*\d+\.\s*\d+\.\s*[월화수목금토일]\.\s*', '', raw_title)
             title = re.sub(r'\s+', ' ', title).strip()
             if not ntt_sn or len(title) < 5:
                 continue
 
             detail_url = f"https://www.ice.go.kr/ice/na/ntt/selectNttInfo.do?mi=11620&bbsId=1519&nttSn={ntt_sn}"
+            fallback = f"[{self.office_name} 공식 보도자료] {title}\n인천광역시교육청 공식 홈페이지에서 정책 세부 사항을 확인하실 수 있습니다."
+            content, det_dt, att_url, att_name = self._fetch_official_detail(
+                detail_url, "https://www.ice.go.kr/", title, fallback
+            )
             results.append({
                 "title": title,
-                "content": f"[{self.office_name} 공식 보도자료] {title}\n인천광역시교육청 공식 홈페이지에서 정책 세부 사항을 확인하실 수 있습니다.",
+                "content": content,
                 "url": detail_url,
-                "published_at": datetime.datetime.now(),
+                "published_at": det_dt or list_dt or datetime.datetime.now(),
                 "lang": "ko",
                 "region": self.region,
                 "department": f"{self.office_name} 소통협력담당관",
-                "attachment_url": None,
-                "attachment_name": None
+                "attachment_url": att_url,
+                "attachment_name": att_name
             })
         return results
 
     def _scrape_ulsan(self) -> list[dict]:
-        """울산광역시교육청(use.go.kr) 교육홍보관 공식 보도자료 파싱"""
+        """울산광역시교육청(use.go.kr) 교육홍보관 공식 보도자료 파싱 (상세 본문·등록일 포함)"""
         url = "https://use.go.kr/news/index.do"
         headers = {**BROWSER_HEADERS, 'Referer': 'https://use.go.kr/'}
         r = requests.get(url, headers=headers, verify=False, timeout=10)
@@ -186,29 +235,34 @@ class KrOfficialRegionalScraper(BaseScraper):
         results = []
 
         for a in soup.select('a[href*="BD_selectBbs.do"]')[:4]:
-            title = a.get_text(strip=True)
-            title = re.sub(r'^(시교육청|직속기관|교육지원청|초등학교|중/특수학교|고등학교)', '', title)
+            raw_txt = a.get_text(strip=True)
+            list_dt = parse_korean_date(a.parent.get_text(" ", strip=True) if a.parent else "")
+            title = re.sub(r'^(시교육청|직속기관|교육지원청|초등학교|중/특수학교|고등학교)', '', raw_txt)
             title = re.sub(r'\s+', ' ', title).strip()
             href = a.get('href', '')
             if len(title) < 5:
                 continue
             detail_url = f"https://use.go.kr{href}" if href.startswith('/') else href
+            fallback = f"[{self.office_name} 교육홍보관] {title}\n울산광역시교육청 공식 홍보관 보도자료입니다."
+            content, det_dt, att_url, att_name = self._fetch_official_detail(
+                detail_url, "https://use.go.kr/", title, fallback, headers=headers
+            )
 
             results.append({
                 "title": title,
-                "content": f"[{self.office_name} 교육홍보관] {title}\n울산광역시교육청 공식 홍보관 보도자료입니다.",
+                "content": content,
                 "url": detail_url,
-                "published_at": datetime.datetime.now(),
+                "published_at": det_dt or list_dt or datetime.datetime.now(),
                 "lang": "ko",
                 "region": self.region,
                 "department": f"{self.office_name} 공보담당관",
-                "attachment_url": None,
-                "attachment_name": None
+                "attachment_url": att_url,
+                "attachment_name": att_name
             })
         return results
 
     def _scrape_jeonbuk(self) -> list[dict]:
-        """전북특별자치도교육청(news.jbe.go.kr) 공식 보도자료 파싱"""
+        """전북특별자치도교육청(news.jbe.go.kr) 공식 보도자료 파싱 (상세 본문·등록일 포함)"""
         url = "https://news.jbe.go.kr/board/list.jbe?boardId=BBS_0000226&menuCd=DOM_000001201005000000"
         r = requests.get(url, headers=BROWSER_HEADERS, verify=False, timeout=10)
         if r.status_code != 200:
@@ -220,24 +274,29 @@ class KrOfficialRegionalScraper(BaseScraper):
             title = a.get_text(strip=True)
             if '확인해주세요' in title or len(title) < 5:
                 continue
+            list_dt = parse_korean_date(a.parent.parent.get_text(" ", strip=True) if (a.parent and a.parent.parent) else "")
             href = a.get('href', '')
             detail_url = f"https://news.jbe.go.kr/board/{href}" if not href.startswith('http') and not href.startswith('/') else f"https://news.jbe.go.kr{href}" if href.startswith('/') else href
+            fallback = f"[{self.office_name} 공식 보도자료] {title}\n전북교육소식 공식 보도자료실 게시물입니다."
+            content, det_dt, att_url, att_name = self._fetch_official_detail(
+                detail_url, "https://news.jbe.go.kr/", title, fallback
+            )
 
             results.append({
                 "title": title,
-                "content": f"[{self.office_name} 공식 보도자료] {title}\n전북교육소식 공식 보도자료실 게시물입니다.",
+                "content": content,
                 "url": detail_url,
-                "published_at": datetime.datetime.now(),
+                "published_at": det_dt or list_dt or datetime.datetime.now(),
                 "lang": "ko",
                 "region": self.region,
                 "department": f"{self.office_name} 대변인실",
-                "attachment_url": None,
-                "attachment_name": None
+                "attachment_url": att_url,
+                "attachment_name": att_name
             })
         return results
 
     def _scrape_jeju(self) -> list[dict]:
-        """제주특별자치도교육청(jje.go.kr) 공식 보도자료 파싱"""
+        """제주특별자치도교육청(jje.go.kr) 공식 보도자료 파싱 (상세 본문·등록일 포함)"""
         url = "https://www.jje.go.kr/pro/board/list.jje?boardId=BBS_0000215&menuCd=DOM_000000203000000000"
         r = requests.get(url, headers=BROWSER_HEADERS, verify=False, timeout=10)
         if r.status_code != 200:
@@ -249,19 +308,24 @@ class KrOfficialRegionalScraper(BaseScraper):
             title = a.get_text(strip=True)
             if '서식' in title or len(title) < 5:
                 continue
+            list_dt = parse_korean_date(a.parent.parent.get_text(" ", strip=True) if (a.parent and a.parent.parent) else "")
             href = a.get('href', '')
             detail_url = f"https://www.jje.go.kr/pro/board/{href}" if not href.startswith('http') and not href.startswith('/') else f"https://www.jje.go.kr{href}" if href.startswith('/') else href
+            fallback = f"[{self.office_name} 공식 보도자료] {title}\n제주교육소식 공식 보도자료실 게시물입니다."
+            content, det_dt, att_url, att_name = self._fetch_official_detail(
+                detail_url, "https://www.jje.go.kr/", title, fallback
+            )
 
             results.append({
                 "title": title,
-                "content": f"[{self.office_name} 공식 보도자료] {title}\n제주교육소식 공식 보도자료실 게시물입니다.",
+                "content": content,
                 "url": detail_url,
-                "published_at": datetime.datetime.now(),
+                "published_at": det_dt or list_dt or datetime.datetime.now(),
                 "lang": "ko",
                 "region": self.region,
                 "department": f"{self.office_name} 소통지원관",
-                "attachment_url": None,
-                "attachment_name": None
+                "attachment_url": att_url,
+                "attachment_name": att_name
             })
         return results
 
@@ -397,8 +461,10 @@ class KrOfficialRegionalScraper(BaseScraper):
         return results
 
     def _scrape_fallback(self) -> list[dict]:
-        """공식 배포 실시간 피드 기반 예비(Safety Fallback) 경로"""
-        feed_url = f"https://news.google.com/rss/search?q={self.query}&hl=ko&gl=KR&ceid=KR:ko"
+        """공식 배포 실시간 피드 기반 예비(Safety Fallback) 경로 (최근 30일 제한 + 노이즈 필터)"""
+        dated_q = self.query if "when:" in self.query else f"{self.query} when:30d"
+        encoded_q = urllib.parse.quote(dated_q)
+        feed_url = f"https://news.google.com/rss/search?q={encoded_q}&hl=ko&gl=KR&ceid=KR:ko"
         posts = []
         try:
             r = requests.get(feed_url, headers=BROWSER_HEADERS, verify=False, timeout=8)
@@ -408,7 +474,7 @@ class KrOfficialRegionalScraper(BaseScraper):
             root = ET.fromstring(r.content)
             items = root.findall('.//item')
 
-            for item in items[:3]:
+            for item in items[:8]:
                 title_elem = item.find('title')
                 link_elem = item.find('link')
                 pub_date_elem = item.find('pubDate')
@@ -426,6 +492,9 @@ class KrOfficialRegionalScraper(BaseScraper):
                         published_at = datetime.datetime.strptime(pub_date_elem.text, "%a, %d %b %Y %H:%M:%S %Z")
                     except Exception:
                         pass
+
+                if is_noisy_rss_item(clean_title, self.office_name, published_at):
+                    continue
 
                 desc_elem = item.find('description')
                 content = ""
@@ -448,6 +517,8 @@ class KrOfficialRegionalScraper(BaseScraper):
                     "attachment_url": None,
                     "attachment_name": None
                 })
+                if len(posts) >= 3:
+                    break
             if not posts:
                 return self.fail("대체 피드에 항목 없음")
             return posts

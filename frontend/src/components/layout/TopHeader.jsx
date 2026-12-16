@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Search, X, Sun, Moon, List, Compass, FileText, Radio } from 'lucide-react';
+import { Search, X, Sun, Moon, List, Compass, FileText, Radio, Bell, Bot } from 'lucide-react';
 import BrandLogo from '../brand/BrandLogo';
 import { AppTooltip } from '../ui/Tooltip';
 import { Button } from '../ui/Button';
@@ -24,6 +24,9 @@ export default function TopHeader({
   autoCollectEnabled = true,
   liveSavedCount = 0,
   onOpenCollect,
+  unreadAlertCount = 0,
+  onOpenWatch,
+  onOpenAi,
   isMobile = false,
 }) {
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
@@ -142,7 +145,7 @@ export default function TopHeader({
             )}
 
             {/* 실시간 수집 상태 & 제어 센터 버튼 */}
-            <AppTooltip content="28개 채널 자료 수집 및 자동 주기 설정">
+            <AppTooltip content="42개 채널 자료 수집 및 자동 주기 설정">
               <button
                 type="button"
                 onClick={onOpenCollect}
@@ -186,6 +189,39 @@ export default function TopHeader({
                 {isCollecting && <Radio size={12.5} className="animate-pulse shrink-0" />}
               </button>
             </AppTooltip>
+
+            {/* 워치리스트 알림 센터 버튼 */}
+            {onOpenWatch && (
+              <AppTooltip content="워치리스트 · 실시간 알림 센터">
+                <button
+                  type="button"
+                  onClick={onOpenWatch}
+                  aria-label="워치리스트 알림 센터"
+                  className="relative inline-flex h-9 w-9 items-center justify-center rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--text-secondary)] shadow-[var(--shadow-xs)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                >
+                  <Bell size={15} />
+                  {unreadAlertCount > 0 && (
+                    <span className="absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--status-alert)] px-1 text-[10px] font-bold text-white tabular-nums">
+                      {unreadAlertCount > 9 ? '9+' : unreadAlertCount}
+                    </span>
+                  )}
+                </button>
+              </AppTooltip>
+            )}
+
+            {/* 정책 어시스턴트 (로컬 AI · MCP) 버튼 */}
+            {onOpenAi && (
+              <AppTooltip content="정책 Q&A 어시스턴트 · 로컬 AI & MCP 설정">
+                <Button
+                  variant="secondary"
+                  size="icon"
+                  onClick={onOpenAi}
+                  aria-label="정책 어시스턴트 열기"
+                >
+                  <Bot size={15.5} className="text-[var(--accent)]" />
+                </Button>
+              </AppTooltip>
+            )}
 
             {/* 라이트 / 다크 테마 토글 */}
             <AppTooltip content={theme === 'dark' ? '밝은 화면으로 전환' : '어두운 화면으로 전환'}>

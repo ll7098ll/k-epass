@@ -11,6 +11,7 @@ import {
   X,
   FileText,
   Pin,
+  Download,
 } from 'lucide-react';
 import {
   DEFAULT_GRAPH_SETTINGS,
@@ -687,6 +688,22 @@ export default function KeywordNetworkGraph({
     rafWakeRef.current();
   }, [compact, isFullscreen]);
 
+  const handleExportPng = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    try {
+      const dataUrl = canvas.toDataURL('image/png');
+      const a = document.createElement('a');
+      a.href = dataUrl;
+      a.download = `K-EPASS_키워드네트워크_${new Date().toISOString().split('T')[0]}.png`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    } catch {
+      // ignore canvas security/export error
+    }
+  }, []);
+
   const handleSearchKeyDown = (e) => {
     if (e.key === 'Enter' && searchMatches.size > 0) {
       const firstId = Array.from(searchMatches)[0];
@@ -899,6 +916,11 @@ export default function KeywordNetworkGraph({
             <AppTooltip content="전체 화면 맞춤" shortcut="F">
               <Button variant="ghost" size="iconXs" onClick={handleFitView} aria-label="전체 화면 맞춤">
                 <Crosshair size={13.5} />
+              </Button>
+            </AppTooltip>
+            <AppTooltip content="PNG 이미지로 저장">
+              <Button variant="ghost" size="iconXs" onClick={handleExportPng} aria-label="그래프 PNG 저장">
+                <Download size={13.5} />
               </Button>
             </AppTooltip>
             <AppTooltip content={isFullscreen ? '전체화면 종료' : '전체화면 스튜디오'} shortcut="ESC">

@@ -33,22 +33,46 @@ EDU_POLICY_FILTER_KEYWORDS = (
 )
 
 
+_STRIP_QUERY_PARAMS = {"fbclid", "gclid", "ref"}
+_VOLATILE_KR_GOV_PARAMS = {"page", "pageindex", "searchtype", "lev", "optype", "statusyn"}
+
+
 def normalize_url(url: str) -> str:
-    """추적 파라미터(utm_*, fbclid 등)를 제거해 중복 검사의 정확도를 높입니다."""
+    """추적 파라미터(utm_*, fbclid 등)와 교육부/교육청 게시판 휘발성 페이지 파라미터를 제거해 중복 검사의 정확도를 높입니다."""
     if not url:
         return ""
     try:
         parsed = urllib.parse.urlsplit(url.strip())
+        host = (parsed.hostname or "").lower()
+        is_kr_gov = host.endswith(".go.kr") or host.endswith(".gbe.kr")
         query_pairs = urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
         filtered = [
             (k, v)
             for (k, v) in query_pairs
-            if not k.lower().startswith("utm_") and k.lower() not in ("fbclid", "gclid", "ref")
+            if not k.lower().startswith("utm_")
+            and k.lower() not in _STRIP_QUERY_PARAMS
+            and not (is_kr_gov and k.lower() in _VOLATILE_KR_GOV_PARAMS)
         ]
         clean_query = urllib.parse.urlencode(filtered)
         return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, parsed.path, clean_query, ""))
     except Exception:
         return url.strip()
+
+
+def is_noisy_rss_item(title: str, source_name: str, published_at: Optional[datetime.datetime]) -> bool:
+    """Google News RSS에서 유입되는 홈페이지 타이틀·초단문·구형(3년 초과) 잡음을 걸러냅니다."""
+    t = (title or "").strip()
+    if len(t) < 8:
+        return True
+    s_clean = re.sub(r"\s*\([^)]*\)\s*", "", source_name or "").strip().lower()
+    if s_clean and t.lower() == s_clean:
+        return True
+    if published_at is not None:
+        pub = published_at.astimezone(datetime.timezone.utc).replace(tzinfo=None) if published_at.tzinfo else published_at
+        oldest_allowed = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None) - datetime.timedelta(days=365 * 3)
+        if pub < oldest_allowed:
+            return True
+    return False
 
 
 def _parse_rfc2822_or_iso(date_text: Optional[str]) -> datetime.datetime:
@@ -377,9 +401,10 @@ class ExtendedSourceScraper(BaseScraper):
             return []
 
     def _fetch_google_news(self, query: str, lang: str = "ko") -> list[dict]:
-        """Google News RSS 기반 도메인/기관 특화 실시간 수집 (429 방지 페이싱 포함)"""
+        """Google News RSS 기반 도메인/기관 특화 실시간 수집 (429 방지 페이싱 + 최근 30일 기간 제한 포함)"""
         limit = int(self.source_info.get("limit", 4))
-        encoded_q = urllib.parse.quote(query)
+        dated_query = query if "when:" in query else f"{query} when:30d"
+        encoded_q = urllib.parse.quote(dated_query)
         if lang == "ko":
             url = f"https://news.google.com/rss/search?q={encoded_q}&hl=ko&gl=KR&ceid=KR:ko"
         else:
@@ -400,12 +425,13 @@ class ExtendedSourceScraper(BaseScraper):
             root = ET.fromstring(r.content)
             items = root.findall(".//item")
             posts = []
-            for item in items[: limit * 2]:
+            for item in items[: limit * 3]:
                 raw_title = (item.findtext("title") or "").strip()
                 title = re.sub(r"\s*-\s*[^-]+$", "", raw_title).strip()
                 link = normalize_url(item.findtext("link") or "")
                 desc = _clean_html_text(item.findtext("description"))
-                if not title or not link:
+                pub_dt = _parse_rfc2822_or_iso(item.findtext("pubDate"))
+                if not title or not link or is_noisy_rss_item(title, self.source_name, pub_dt):
                     continue
 
                 content = desc if len(desc) >= 20 else f"[{self.source_name}] {title}"
@@ -413,7 +439,7 @@ class ExtendedSourceScraper(BaseScraper):
                     "title": title,
                     "content": content,
                     "url": link,
-                    "published_at": _parse_rfc2822_or_iso(item.findtext("pubDate")),
+                    "published_at": pub_dt,
                     "lang": lang,
                     "region": self.region,
                     "department": self.department,

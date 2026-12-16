@@ -29,12 +29,13 @@ os.environ.setdefault("KEPASS_DISABLE_SCHEDULER", "1")
 
 from sqlalchemy import desc, func  # noqa: E402
 
-from agents.classifier_agent import CATEGORIES  # noqa: E402
+from agents.classifier_agent import CATEGORIES, SCHOOL_LEVELS  # noqa: E402
 from agents.keyword_engine import analyze_keyword_landscape  # noqa: E402
 from agents.report_agent import ReportAgent  # noqa: E402
 from database import (  # noqa: E402
     ALL_SOURCE_GROUPS,
     AutoCollectConfig,
+    ChannelHealth,
     CollectionRun,
     PolicyDocument,
     PolicyReport,
@@ -167,11 +168,24 @@ def export_static_snapshot(
     db = SessionLocal()
     try:
         docs = db.query(PolicyDocument).order_by(desc(PolicyDocument.published_at)).limit(1000).all()
-        serialized_docs = [_serialize_doc(doc) for doc in docs]
+        group_counts: dict[str, int] = {}
+        for d in docs:
+            if d.story_group_id:
+                group_counts[d.story_group_id] = group_counts.get(d.story_group_id, 0) + 1
+        serialized_docs = [
+            _serialize_doc(doc, story_peer_count=max(0, group_counts.get(doc.story_group_id or "", 1) - 1))
+            for doc in docs
+        ]
 
         total_docs = db.query(func.count(PolicyDocument.id)).scalar() or 0
         korean_docs = db.query(func.count(PolicyDocument.id)).filter(PolicyDocument.lang == "ko").scalar() or 0
         global_docs = db.query(func.count(PolicyDocument.id)).filter(PolicyDocument.lang != "ko").scalar() or 0
+        parsed_attachments = (
+            db.query(func.count(PolicyDocument.id))
+            .filter(PolicyDocument.attachment_parse_status == "parsed")
+            .scalar()
+            or 0
+        )
 
         cat_counts = db.query(PolicyDocument.category, func.count(PolicyDocument.id)).group_by(PolicyDocument.category).all()
         categories = {cat or "미분류": cnt for cat, cnt in cat_counts}
@@ -185,16 +199,24 @@ def export_static_snapshot(
             key = dtype or "press"
             doc_types[key] = doc_types.get(key, 0) + cnt
 
+        lvl_counts = db.query(PolicyDocument.school_level, func.count(PolicyDocument.id)).group_by(PolicyDocument.school_level).all()
+        school_levels = {lvl or "전체": cnt for lvl, cnt in lvl_counts}
+
         cfg = db.query(AutoCollectConfig).filter(AutoCollectConfig.id == 1).first()
         runs = db.query(CollectionRun).order_by(desc(CollectionRun.started_at)).limit(10).all()
         reports = db.query(PolicyReport).order_by(desc(PolicyReport.created_at)).all()
+        health_rows = db.query(ChannelHealth).order_by(desc(ChannelHealth.consecutive_failures), ChannelHealth.source_name.asc()).all()
 
         stats_payload = {
             "total_count": total_docs,
             "korean_count": korean_docs,
             "global_count": global_docs,
+            "parsed_attachments_count": parsed_attachments,
+            "fts5_enabled": False,
             "categories": categories,
             "available_categories": CATEGORIES,
+            "available_school_levels": SCHOOL_LEVELS,
+            "school_levels": school_levels,
             "regions": regions,
             "doc_types": doc_types,
             "total_channels": TOTAL_CHANNEL_COUNT,
@@ -211,8 +233,15 @@ def export_static_snapshot(
         insights_with_docs = analyze_keyword_landscape(docs, top_n=90, min_edge=1, include_docs=True)
         reports_payload = [_serialize_report(r) for r in reports]
 
-        history_payload = [
-            {
+        history_payload = []
+        for r in runs:
+            try:
+                failed_list = json.loads(r.failed_sources_json) if r.failed_sources_json else []
+                if not isinstance(failed_list, list):
+                    failed_list = []
+            except Exception:
+                failed_list = []
+            history_payload.append({
                 "id": r.id,
                 "trigger": r.trigger,
                 "status": r.status,
@@ -221,10 +250,39 @@ def export_static_snapshot(
                 "added_count": r.added_count,
                 "scanned_sources": r.scanned_sources,
                 "failed_count": r.failed_count,
+                "failed_sources": failed_list,
                 "error_message": r.error_message,
-            }
-            for r in runs
-        ]
+            })
+
+        health_channels = []
+        healthy = warning = error_cnt = 0
+        for h in health_rows:
+            total_r = max(1, h.total_runs or 0)
+            rate = round(((h.total_successes or 0) / total_r) * 100, 1)
+            if h.last_status == "ok" and (h.consecutive_failures or 0) == 0:
+                lvl = "healthy"
+                healthy += 1
+            elif (h.consecutive_failures or 0) >= 3 or h.last_status == "error":
+                lvl = "error"
+                error_cnt += 1
+            else:
+                lvl = "warning"
+                warning += 1
+            health_channels.append({
+                "source_name": h.source_name,
+                "doc_type": h.doc_type,
+                "last_status": h.last_status,
+                "health_level": lvl,
+                "last_run_at": h.last_run_at.isoformat() if h.last_run_at else None,
+                "last_success_at": h.last_success_at.isoformat() if h.last_success_at else None,
+                "last_latency_ms": h.last_latency_ms or 0,
+                "last_fetched_count": h.last_fetched_count or 0,
+                "last_added_count": h.last_added_count or 0,
+                "consecutive_failures": h.consecutive_failures or 0,
+                "total_runs": h.total_runs or 0,
+                "success_rate": rate,
+                "last_error": h.last_error,
+            })
 
         autosave_payload = {
             "mode": "github-pages",
@@ -246,6 +304,14 @@ def export_static_snapshot(
                 "last_run": history_payload[0] if history_payload else None,
             },
             "history": history_payload,
+            "channel_health": {
+                "total_channels": TOTAL_CHANNEL_COUNT,
+                "monitored_count": len(health_channels),
+                "healthy_count": healthy,
+                "warning_count": warning,
+                "error_count": error_cnt,
+                "channels": health_channels,
+            },
         }
 
         sizes = {

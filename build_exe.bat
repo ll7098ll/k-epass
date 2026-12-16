@@ -32,7 +32,7 @@ echo [3/3] Building executable...
   --name K-EPASS ^
   --paths "%~dp0backend" ^
   --add-data "%~dp0frontend\dist;frontend_dist" ^
-  --collect-submodules agents --collect-submodules scrapers ^
+  --collect-submodules agents --collect-submodules scrapers --collect-submodules parsers --collect-submodules exporters ^
   --collect-submodules uvicorn --collect-submodules apscheduler ^
   --exclude-module playwright ^
   --distpath release --workpath build\pyinstaller --specpath build ^

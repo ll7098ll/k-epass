@@ -38,39 +38,264 @@ def _contains_any(text: str, words: list[str]) -> bool:
     return False
 
 
-class ClassifierAgent:
-    """키워드 규칙 기반 정책 분류 및 원문 발췌기"""
+SUBSTANTIVE_DOMAIN_RULES: list[tuple[str, list[str]]] = [
+    ("AI/디지털 교육", [
+        "ai", "인공지능", "디지털", "소프트웨어", "sw교육", "메타버스", "코딩", "에듀테크",
+        "edtech", "하이러닝", "다채움", "오픈액세스", "딥러닝", "deep learning", "machine learning",
+        "multimodal", "transformer", "생성형", "빅데이터", "온라인 학습", "digital", "technology",
+        "phones in schools", "smartphone", "screen time",
+    ]),
+    ("대입·수능·평가", [
+        "수능", "대입", "입시", "수시", "정시", "내신", "원서접수", "평가원", "학력평가",
+        "학업성취도", "사교육", "고입", "pisa", "assessment", "exam", "test scores", "qualifications",
+        "performance data", "school performance", "accountability", "accrediting", "accreditation", "gcse",
+    ]),
+    ("교육과정·수업", [
+        "교육과정", "학점제", "수업", "기초학력", "독서", "인문", "글쓰기", "논술형", "토론",
+        "체험학습", "생태", "기후", "환경교육", "예술교육", "체육", "인성", "민주시민",
+        "curriculum", "pedagogy", "stem", "literacy", "mathematics", "science education",
+        "textbook", "classroom", "한국어반", "교실", "learning", "education2030",
+    ]),
+    ("고등교육·대학", [
+        "대학", "고등교육", "글로컬", "bk21", "rise", "라이즈", "캠퍼스", "산학연", "산학협력",
+        "장학금", "학자금", "의대", "무전공", "대학원", "전문대", "대교협", "총장", "교수",
+        "higher education", "university", "universities", "college", "scholarship", "tertiary",
+        "law schools", "legal education", "researchers", "research ministry",
+    ]),
+    ("진로·직업·평생", [
+        "직업계고", "마이스터고", "특성화고", "진로", "취업", "창업", "평생교육", "평생학습",
+        "직업교육", "자격증", "일자리", "현장실습", "vocational", "apprenticeship", "adult skills", "workforce", "skills",
+        "entrepreneurship", "career", "ilr",
+    ]),
+    ("유아·돌봄·복지", [
+        "늘봄", "돌봄", "유보통합", "영유아", "유치원", "어린이집", "보육", "복지", "방과후",
+        "급식", "교육격차", "학생맞춤통합지원", "양육", "학부모",
+        "early childhood", "early years", "preschool", "childcare", "kindergarten", "welfare",
+        "parents", "children in need",
+    ]),
+    ("특수·다문화·포용", [
+        "특수교육", "특수학교", "장애학생", "장애인", "발달장애", "다문화", "이주배경",
+        "한국어교육", "위기학생", "탈북", "인권", "포용",
+        "equity", "inclusion", "inclusive", "special education", "disability", "disadvantaged", "civil rights",
+        "send", "title ix", "gender", "girls", "foreign residents", "lgbtq", "barriers",
+    ]),
+    ("교원·연수·인사", [
+        "연수", "교원", "교사", "교직원", "학교관리자", "리더십", "임용", "승진", "교총", "전교조",
+        "teacher", "teachers", "teaching", "educators", "school leader", "headteacher",
+        "principals", "principal", "training",
+    ]),
+    ("교권/안전", [
+        "교권", "교육활동 보호", "교육활동보호", "안전", "폭력", "학폭", "소방", "재난",
+        "마음건강", "정서", "생명존중", "위생", "감염병", "교통안전",
+        "safety", "safeguarding", "mental health", "bullying", "cybersecurity", "privacy",
+        "absenteeism", "skipping class", "passing the trash", "distraction",
+    ]),
+    ("교육행정·재정·자치", [
+        "예산", "추경", "재정", "교부금", "폐교", "교육발전특구", "청렴", "감사관", "법안",
+        "개정안", "특별법", "조례", "본회의", "교육감", "교육지원청", "지자체", "입법예고", "시행령",
+        "funding", "budget", "legislation", "governance", "reform", "grant", "grants",
+        "independent schools", "administration", "federal education", "policy insights", "sdg4",
+    ]),
+]
 
-    def analyze_policy(self, title: str, content: str, source_name: str = "", region: str = "", lang: str = "ko") -> dict:
+
+class ClassifierAgent:
+    """키워드 규칙 기반 직교 정책 분류 · 복합 영향도 점수화 · 원문/첨부 발췌 · 엔티티 추출기"""
+
+    def analyze_policy(
+        self,
+        title: str,
+        content: str,
+        source_name: str = "",
+        region: str = "",
+        lang: str = "ko",
+        attachment_text: str = "",
+        doc_type: str = "press",
+    ) -> dict:
         """
-        정책 문서의 제목과 내용을 기반으로 규칙 기반 다차원 분류 및 원문 발췌를 수행합니다.
+        정책 문서의 제목·본문·첨부 공문서 텍스트를 기반으로 다차원 직교 분류,
+        복합 영향도(0~100), 원문 발췌, 예산/시행일정 엔티티 추출을 수행합니다.
         """
-        return self._rule_based_analyze(title, content, source_name, region=region, lang=lang)
+        return self._rule_based_analyze(
+            title,
+            content,
+            source_name,
+            region=region,
+            lang=lang,
+            attachment_text=attachment_text,
+            doc_type=doc_type,
+        )
 
     def classify(self, title: str, content: str, source_name: str = "", region: str = "", lang: str = "ko") -> str:
         res = self.analyze_policy(title, content, source_name=source_name, region=region, lang=lang)
         return res.get("category", "초중등교육")
 
-    def _rule_based_analyze(self, title: str, content: str, source_name: str = "", region: str = "", lang: str = "ko") -> dict:
+    @staticmethod
+    def classify_scope(source_name: str = "", region: str = "", lang: str = "ko") -> str:
+        """출처 권역 축을 'central' | 'regional' | 'global'로 분리 분류합니다."""
+        r = (region or "").strip()
+        s = (source_name or "").lower()
+        if r.startswith("해외") or r.startswith("국제기구") or (lang or "ko").lower() != "ko":
+            return "global"
+        if r and r != "전국/중앙" and r != "기타":
+            return "regional"
+        if "교육청" in s and "시도교육청" not in s:
+            return "regional"
+        return "central"
+
+    @staticmethod
+    def classify_substantive_domains(
+        title: str,
+        content: str = "",
+        primary_category: str = "",
+    ) -> list[str]:
+        """제목(3x)과 본문(1x)을 점수화해 실질 정책 영역 최대 2개를 다중 라벨로 추출합니다."""
+        t_low = (title or "").lower()
+        b_low = (content or "")[:1400].lower()
+        scores: list[tuple[float, str]] = []
+        for domain, kws in SUBSTANTIVE_DOMAIN_RULES:
+            score = 0.0
+            for w in kws:
+                if _contains_any(t_low, [w]):
+                    score += 3.0
+                elif b_low and _contains_any(b_low, [w]):
+                    score += 1.0
+            if score > 0:
+                scores.append((score, domain))
+        scores.sort(key=lambda x: (-x[0], x[1]))
+        result = [dom for _, dom in scores if dom != primary_category][:2]
+        return result
+
+    def compute_impact_profile(
+        self,
+        title: str,
+        content: str,
+        doc_type: str = "press",
+        source_name: str = "",
+        budget_text: str | None = None,
+    ) -> tuple[int, str, list[str]]:
+        """객관적 복합 정책 영향도(0~100), 등급(HIGH/MEDIUM/LOW), 산출 근거 태그를 계산합니다."""
+        text = (title + " " + (content or "")[:1500]).lower()
+        score = 45
+        reasons: list[str] = []
+
+        if _contains_any(text, [
+            "법률 개정", "법안 통과", "본회의 통과", "입법예고", "시행령", "개정안",
+            "기본계획", "종합계획", "종합 방안", "종합방안", "대입 개편", "내신 5등급",
+            "legislation", "education act", "statutory", "curriculum reform", "national strategy",
+        ]):
+            score += 28
+            reasons.append("법령·종합계획")
+        if _contains_any(text, ["전면", "전국", "디지털교과서", "늘봄 전면", "수능", "school reform"]):
+            score += 20
+            reasons.append("전국·핵심개편")
+        if budget_text or _contains_any(text, ["예산 1조", "조 원", "조원", "billion", "funding"]):
+            score += 18
+            reasons.append(f"예산({budget_text})" if budget_text else "대규모 재정")
+        if doc_type == "legislation":
+            score += 12
+            reasons.append("입법·법령")
+        elif "교육부" in (source_name or "") or "OECD" in (source_name or "") or "UNESCO" in (source_name or ""):
+            score += 8
+            reasons.append("중앙·국제기구")
+
+        low_indicators = ["우수 사례", "캠페인", "전시", "공모전", "체험", "홍보", "소식", "표창", "시상식"]
+        if any(l in text for l in low_indicators) and score < 65:
+            score -= 22
+            reasons.append("행사·홍보성")
+
+        score = max(10, min(100, score))
+        level = self._evaluate_impact_level(title, content)
+        if score >= 72:
+            level = "HIGH"
+        elif score <= 30 and level != "HIGH":
+            level = "LOW"
+        if not reasons:
+            reasons.append("일반 정책 동향")
+        return score, level, reasons[:3]
+
+    def _rule_based_analyze(
+        self,
+        title: str,
+        content: str,
+        source_name: str = "",
+        region: str = "",
+        lang: str = "ko",
+        attachment_text: str = "",
+        doc_type: str = "press",
+    ) -> dict:
+        rich_body = "\n\n".join(part for part in (content or "", attachment_text or "") if part and part.strip())
         category = self._rule_based_category(title, source_name, region=region, lang=lang)
-        school_level = self._rule_based_school_level(title, content)
-        impact_level = self._evaluate_impact_level(title, content)
+        scope = self.classify_scope(source_name, region=region, lang=lang)
+        secondary = self.classify_substantive_domains(title, rich_body, primary_category=category)
+        school_level = self._rule_based_school_level(title, rich_body)
+        budget_text = self.extract_budget_text(f"{title} {rich_body}")
+        deadline_date = self.extract_deadline_date(f"{title} {rich_body}")
+        impact_score, impact_level, impact_reasons = self.compute_impact_profile(
+            title, rich_body, doc_type=doc_type, source_name=source_name, budget_text=budget_text
+        )
         target_audience = self._extract_target_audience(title, school_level)
 
-        excerpts = self._extract_excerpts(title, content, limit=3)
+        excerpts = self._extract_excerpts(title, rich_body, limit=3)
         summary_text = "\n".join(f"{i + 1}. [원문 발췌] {s}" for i, s in enumerate(excerpts))
 
-        keywords = self._extract_rule_keywords(title, category, content=content)
+        keywords = self._extract_rule_keywords(title, category, content=rich_body, lang=lang)
 
         return {
             "category": category,
+            "scope": scope,
+            "secondary_categories": ", ".join(secondary) if secondary else None,
             "school_level": school_level,
             "impact_level": impact_level,
+            "impact_score": impact_score,
+            "impact_reasons": ", ".join(impact_reasons),
             "target_audience": target_audience,
             "summary_3lines": summary_text,
             "keywords": keywords,
+            "budget_text": budget_text,
+            "deadline_date": deadline_date,
             "analysis_source": SOURCE_RULE,
         }
+
+    @staticmethod
+    def extract_budget_text(text: str) -> str | None:
+        """본문/첨부에서 핵심 예산 규모(예: '1조 2,300억 원', '450억 원', '$50 million')를 추출합니다."""
+        if not text:
+            return None
+        ko_match = re.search(
+            r"(\d[\d,\.]*\s*조(?:\s*\d[\d,\.]*\s*억)?\s*원|\d[\d,\.]*\s*억\s*원)",
+            text,
+        )
+        if ko_match:
+            return re.sub(r"\s+", " ", ko_match.group(1)).strip()
+        en_match = re.search(
+            r"((?:\$|£|€)\s*\d[\d,\.]*\s*(?:billion|million|bn|m)\b|\d[\d,\.]*\s*(?:billion|million)\s*(?:dollars|pounds|euros))",
+            text,
+            re.IGNORECASE,
+        )
+        if en_match:
+            return re.sub(r"\s+", " ", en_match.group(1)).strip()
+        return None
+
+    @staticmethod
+    def extract_deadline_date(text: str) -> str | None:
+        """입법예고 마감·신청 마감·시행 예정 등 주요 기준일(YYYY-MM-DD)을 추출합니다."""
+        if not text:
+            return None
+        ctx_match = re.search(
+            r"(?:까지|마감|시행|예고\s*기간|접수\s*기간|적용)[^\n\.]{0,28}?(20\d{2})[.\-/년]\s*(\d{1,2})[.\-/월]\s*(\d{1,2})",
+            text,
+        )
+        if not ctx_match:
+            ctx_match = re.search(
+                r"(20\d{2})[.\-/년]\s*(\d{1,2})[.\-/월]\s*(\d{1,2})[^\n\.]{0,18}?(?:까지|마감|시행|적용)",
+                text,
+            )
+        if ctx_match:
+            y, m, d = int(ctx_match.group(1)), int(ctx_match.group(2)), int(ctx_match.group(3))
+            if 2024 <= y <= 2035 and 1 <= m <= 12 and 1 <= d <= 31:
+                return f"{y:04d}-{m:02d}-{d:02d}"
+        return None
 
     def _extract_excerpts(self, title: str, content: str, limit: int = 3) -> list[str]:
         """본문에서 의미 있는 문장만 발췌 (안내 문구, 반복 배너, 제목 반복, 너무 짧은 문장 제외)"""
@@ -96,11 +321,18 @@ class ClassifierAgent:
         return results
 
     def _evaluate_impact_level(self, title: str, content: str) -> str:
-        text = (title + " " + content).lower()
-        high_indicators = ["전면", "전국", "대입 개편", "늘봄 전면", "디지털교과서", "법률 개정", "종합 방안", "예산 1조", "수능", "내신 5등급"]
-        if any(h in text for h in high_indicators):
+        text = (title + " " + content[:1500]).lower()
+        high_indicators = [
+            "전면", "전국", "대입 개편", "늘봄 전면", "디지털교과서", "법률 개정",
+            "종합 방안", "종합방안", "기본계획", "종합계획", "입법예고", "시행령",
+            "본회의 통과", "법안 통과", "개정안", "예산 1조", "수능", "내신 5등급",
+            "조 원", "조원",
+            "legislation", "national strategy", "curriculum reform", "statutory",
+            "billion", "school reform", "education act",
+        ]
+        if _contains_any(text, high_indicators):
             return "HIGH"
-        low_indicators = ["우수 사례", "캠페인", "전시", "공모전", "체험", "홍보", "소식"]
+        low_indicators = ["우수 사례", "캠페인", "전시", "공모전", "체험", "홍보", "소식", "표창", "시상식"]
         if any(l in text for l in low_indicators):
             return "LOW"
         return "MEDIUM"
@@ -281,21 +513,22 @@ class ClassifierAgent:
         return "초중등교육"
 
     def _rule_based_school_level(self, title: str, content: str) -> str:
-        t = title.lower()
-        if any(w in t for w in ["대학", "캠퍼스", "글로컬", "산학연", "전문대", "대교협", "학사", "석사", "박사"]):
-            return "대학/고등교육"
-        elif any(w in t for w in ["대입", "수능", "고교", "고등", "중학", "내신", "학점제", "원서접수"]):
-            return "중고등"
-        elif any(w in t for w in ["늘봄", "초등", "초1", "초2", "초등학생"]):
-            return "초등"
-        elif any(w in t for w in ["영유아", "유치원", "어린이집", "유보통합", "보육"]):
-            return "유아/보육"
-        elif any(w in t for w in ["직업", "평생", "취업", "자격증", "직업계고", "마이스터"]):
-            return "평생/직업"
-        elif any(w in t for w in ["학교폭력", "학폭", "어울림", "선도학교", "학생맞춤", "폐교"]):
-            return "초등"
+        # 제목 우선 판정 후, 미정이면 본문/첨부 앞부분(800자)까지 보조 탐색
+        for scope in ((title or "").lower(), (content or "")[:800].lower()):
+            if not scope:
+                continue
+            if _contains_any(scope, ["대학", "캠퍼스", "글로컬", "산학연", "전문대", "대교협", "학사", "석사", "박사", "고등교육", "higher education", "university", "universities"]):
+                return "대학/고등교육"
+            if _contains_any(scope, ["대입", "수능", "고교", "고등학교", "중학교", "중학생", "고등학생", "내신", "학점제", "원서접수", "secondary school", "high school"]):
+                return "중고등"
+            if _contains_any(scope, ["늘봄", "초등", "초1", "초2", "초등학생", "초등학교", "primary school", "elementary"]):
+                return "초등"
+            if _contains_any(scope, ["영유아", "유치원", "어린이집", "유보통합", "보육", "early childhood", "early years", "preschool", "childcare"]):
+                return "유아/보육"
+            if _contains_any(scope, ["직업교육", "평생교육", "평생학습", "취업지원", "자격증", "직업계고", "마이스터고", "특성화고", "vocational", "adult skills"]):
+                return "평생/직업"
         return "전체"
 
-    def _extract_rule_keywords(self, title: str, category: str, content: str = "") -> str:
-        extracted = extract_policy_keywords(title, content=content, category=category, max_keywords=6)
+    def _extract_rule_keywords(self, title: str, category: str, content: str = "", lang: str = "ko") -> str:
+        extracted = extract_policy_keywords(title, content=content, category=category, lang=lang, max_keywords=6)
         return ", ".join(extracted)

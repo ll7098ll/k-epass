@@ -1,5 +1,5 @@
 import React from 'react';
-import { Paperclip, Bookmark, Globe2, Building2, Sparkles } from 'lucide-react';
+import { Paperclip, Bookmark, Globe2, Building2, Sparkles, Layers, FileCheck2 } from 'lucide-react';
 import { Badge, CategoryBadge } from '../ui/Badge';
 import { AppTooltip } from '../ui/Tooltip';
 import {
@@ -8,6 +8,25 @@ import {
   getCategoryColorVar,
 } from '../../constants/categories';
 import { cn } from '../../lib/cn';
+
+/** FTS5 <mark>...</mark> 스니펫을 XSS 안전하게 React 노드로 렌더링합니다. */
+function renderHighlightedSnippet(snippet) {
+  if (!snippet) return null;
+  const parts = String(snippet).split(/(<mark>.*?<\/mark>)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('<mark>') && part.endsWith('</mark>')) {
+      return (
+        <mark
+          key={idx}
+          className="rounded-[3px] bg-[var(--accent-soft)] px-0.5 font-semibold text-[var(--accent)]"
+        >
+          {part.slice(6, -7)}
+        </mark>
+      );
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
+}
 
 function stripBoilerplatePreview(text, title) {
   if (!text) return '';
@@ -145,6 +164,19 @@ export default function PolicyCard({
                 <span>주요 정책</span>
               </Badge>
             )}
+
+            {/* 예산 / 마감일 / 교차 보도 스토리 배지 */}
+            {doc.budget_text && (
+              <Badge variant="neutral" size="sm" className="tabular-nums">
+                {doc.budget_text}
+              </Badge>
+            )}
+            {doc.story_peer_count > 0 && (
+              <Badge variant="outline" size="sm" className="tabular-nums text-[var(--accent)] border-[var(--accent-border)]">
+                <Layers size={10.5} className="shrink-0" />
+                <span>관련 보도 +{doc.story_peer_count}</span>
+              </Badge>
+            )}
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5 text-[12px] text-[var(--text-muted)] tabular-nums">
@@ -182,11 +214,17 @@ export default function PolicyCard({
           {displayTitle}
         </button>
 
-        {/* 3. 본문 요약 미리보기 */}
-        {previewText.length > 24 && (
+        {/* 3. FTS5 검색 하이라이트 스니펫 또는 본문 요약 미리보기 */}
+        {doc.search_snippet ? (
           <p className="line-clamp-2 text-[13.5px] leading-[1.64] text-[var(--text-secondary)] text-pretty-ko">
-            {previewText}
+            {renderHighlightedSnippet(doc.search_snippet)}
           </p>
+        ) : (
+          previewText.length > 24 && (
+            <p className="line-clamp-2 text-[13.5px] leading-[1.64] text-[var(--text-secondary)] text-pretty-ko">
+              {previewText}
+            </p>
+          )
         )}
 
         {/* 4. 하단 키워드 칩 & 첨부파일 확장자 배지 */}
@@ -225,7 +263,11 @@ export default function PolicyCard({
                   'hover:border-[var(--accent-border)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)]'
                 )}
               >
-                <Paperclip size={11.5} />
+                {doc.attachment_parse_status === 'parsed' ? (
+                  <FileCheck2 size={11.5} className="text-[var(--status-ok)]" />
+                ) : (
+                  <Paperclip size={11.5} />
+                )}
                 <span className="font-mono text-[10.5px]">
                   {detectFileExt(doc.attachment_name, doc.attachment_url)}
                 </span>
