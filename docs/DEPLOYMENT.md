@@ -20,9 +20,15 @@ K-EPASS 백엔드(`backend/main.py`)는 `frontend/dist`가 존재할 때 `/asset
 별도 백엔드 서버 없이 **GitHub Pages**만으로 공개 대시보드를 운영할 수 있습니다.
 
 - **라이브 URL**: `https://ll7098ll.github.io/k-epass/`
-- **자동 갱신 워크플로**: `.github/workflows/deploy-pages.yml`
-  - `main` 푸시, **매시 28분·58분 자동 스케줄(`28,58 * * * *` — 수집·빌드 약 1~2분 후 정각·30분 배포 완료 목표, `:00`/`:30` 큐 혼잡 회피)**, 또는 GitHub Actions `workflow_dispatch` 수동 실행 시 자동으로 동작합니다. (`actions/cache` + 무결성 검사로 누적 DB를 안전하게 유지하며, `Re-run` 시 중복 아티팩트를 자동 정리합니다.)
-  - `python backend/export_static_site.py --collect --refresh-report`가 42개 채널을 수집·분류하고 `frontend/public/data/*.json`(문서·통계·키워드 연결망·보고서·이력)을 생성합니다.
+- **상주 자동 수집기**: `.github/workflows/collector.yml` + `.github/scripts/collector_loop.sh`
+  - GitHub `schedule`은 혼잡 시 수 시간씩 지연되므로(실측 4~7시간), 한 번 기동된 런이 **약 5.4시간 동안 매 `:00`/`:30`마다 42개 채널을 수집**하고, 종료 직전 자기 자신을 `workflow_dispatch(chain=true)`로 다시 실행하는 **릴레이** 방식으로 24시간 끊김없이 동작합니다.
+  - 매시 17분 `schedule`은 **워치독**입니다. 수집기가 살아 있으면 즉시 건너뛰고, 릴레이가 끊겼을 때만 새 루프를 기동합니다. 매 실행마다 워크플로를 `enable` API로 활성 유지해 60일 비활성 자동 중지를 방지합니다.
+  - 누적 SQLite DB와 정적 JSON은 **`data` 브랜치**(단일 커밋 강제 푸시)에 영속 저장되며, `actions/cache`는 보조 백업입니다. 사이클마다 `PRAGMA integrity_check`가 실패하면 직전 DB로 자동 롤백합니다.
+  - 신규 문서가 있거나 2시간이 지나면 `deploy-pages.yml`을 자동 디스패치합니다.
+  - **수동 제어**: Actions → *K-EPASS Auto Collector (30m)* → `Run workflow` (`once` = 지금 1회 수집, `loop` = 상주 수집 재시작). 완전히 멈추려면 해당 워크플로를 `Disable workflow` 하고 실행 중인 런을 `Cancel` 하세요(Cancel 시 릴레이도 중단).
+- **배포 워크플로**: `.github/workflows/deploy-pages.yml`
+  - `main` 푸시, 수집기의 디스패치, 또는 수동 실행 시 `data` 브랜치의 최신 스냅샷(`public-data/*.json`)으로 프론트엔드를 빌드·배포합니다. (`data` 브랜치가 없으면 캐시/샘플 DB에서 내보내기로 폴백)
+  - `python backend/export_static_site.py --collect --refresh-report`가 42개 채널을 수집·분류하고 `frontend/public/data/*.json`(문서·통계·키워드 연결망·보고서·이력)을 생성합니다(수집기 내부에서 실행).
   - 프론트엔드는 `VITE_STATIC_MODE=true` + `VITE_BASE_PATH=/k-epass/`로 빌드되며, `frontend/src/api/staticApi.js`가 정책 필터·검색·동적 키워드 연결망 재계산·브라우저 내 6대 챕터 보고서 생성까지 정적 스냅샷으로 처리합니다.
 - **로컬에서 정적 배포 빌드 테스트**:
   ```bash

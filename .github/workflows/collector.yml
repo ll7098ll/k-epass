@@ -1,0 +1,122 @@
+name: K-EPASS Auto Collector (30m)
+
+# GitHub의 schedule 이벤트는 혼잡 시 수 시간씩 지연·누락되므로(실측 4~7시간 간격),
+# 이 워크플로는 "상주 루프 + 릴레이" 방식으로 30분 간격 수집을 보장합니다.
+#   1) 한 번 실행되면 약 5.4시간 동안 :00/:30마다 수집 → data 브랜치 저장 → Pages 배포 디스패치
+#   2) 예산 소진 직전 자기 자신을 workflow_dispatch(chain=true)로 다시 실행 (끊김 없는 릴레이)
+#   3) 매시 17분 schedule은 "워치독" — 릴레이가 끊겼을 때만 새 루프를 기동 (살아 있으면 즉시 skip)
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'loop = 30분 간격 상주 수집(자동 릴레이) / once = 지금 1회만 수집'
+        type: choice
+        options: [loop, once]
+        default: loop
+      chain:
+        description: '(내부용) 릴레이 실행 표시 — 수동 실행 시 체크하지 마세요'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write   # data 브랜치 푸시
+  actions: write    # deploy-pages 디스패치, 릴레이 재실행, 워크플로 활성 유지
+
+jobs:
+  collect:
+    name: Collect every 30 minutes
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    env:
+      TZ: Asia/Seoul
+      GH_TOKEN: ${{ github.token }}
+      MODE: ${{ inputs.mode || 'loop' }}
+      CHAIN: ${{ inputs.chain && 'true' || 'false' }}
+      LOOP_BUDGET_MIN: '325'
+      # 릴레이·워치독 실행은 'auto', 사용자가 직접 once 실행한 경우만 'manual'로 기록
+      KEPASS_TRIGGER_EVENT: ${{ (github.event_name == 'workflow_dispatch' && !inputs.chain && inputs.mode == 'once') && 'workflow_dispatch' || 'schedule' }}
+    steps:
+      - name: Guard — skip if another collector run is alive
+        id: guard
+        run: |
+          if [ "$CHAIN" = "true" ]; then echo "skip=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          alive=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/collector.yml/runs?per_page=30" \
+            --jq "[.workflow_runs[] | select(.id != ${GITHUB_RUN_ID}) | select(.status==\"in_progress\" or .status==\"queued\" or .status==\"waiting\" or .status==\"pending\" or .status==\"requested\")] | length" || echo 0)
+          echo "Other live collector runs: ${alive}"
+          if [ "${alive:-0}" -gt 0 ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "### ⏭️ 이미 상주 수집기가 동작 중이라 이번 실행은 건너뜁니다." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Keep workflows enabled (60-day inactivity guard)
+        if: steps.guard.outputs.skip != 'true'
+        run: |
+          for wf in collector.yml deploy-pages.yml; do
+            gh api -X PUT "repos/${GITHUB_REPOSITORY}/actions/workflows/${wf}/enable" >/dev/null 2>&1 || true
+          done
+
+      - name: Checkout repository
+        if: steps.guard.outputs.skip != 'true'
+        uses: actions/checkout@v4
+
+      - name: Restore accumulated DB (data branch → cache → repo sample)
+        if: steps.guard.outputs.skip != 'true'
+        id: restore
+        run: |
+          if git fetch --depth=1 origin data 2>/dev/null && git cat-file -e origin/data:education_policy.db 2>/dev/null; then
+            git show origin/data:education_policy.db > education_policy.db
+            echo "source=data-branch" >> "$GITHUB_OUTPUT"
+            echo "Restored DB from data branch"
+          else
+            echo "source=none" >> "$GITHUB_OUTPUT"
+            echo "data branch not found — will try legacy actions/cache"
+          fi
+
+      - name: Legacy cache fallback (first-time migration)
+        if: steps.guard.outputs.skip != 'true' && steps.restore.outputs.source == 'none'
+        uses: actions/cache/restore@v4
+        with:
+          path: education_policy.db
+          key: kepass-db-v2-${{ github.run_id }}
+          restore-keys: |
+            kepass-db-v2-
+            kepass-db-
+
+      - name: Set up Python
+        if: steps.guard.outputs.skip != 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install backend dependencies
+        if: steps.guard.outputs.skip != 'true'
+        run: pip install -r backend/requirements.txt
+
+      - name: Run 30-minute collection loop
+        if: steps.guard.outputs.skip != 'true'
+        run: bash .github/scripts/collector_loop.sh
+
+      - name: Save DB to cache (secondary backup)
+        if: steps.guard.outputs.skip != 'true' && !cancelled()
+        uses: actions/cache/save@v4
+        with:
+          path: education_policy.db
+          key: kepass-db-v2-${{ github.run_id }}
+
+      # 사용자가 Cancel 하면 릴레이도 멈춥니다(완전 중지는 워크플로 Disable).
+      - name: Relay — start next loop run
+        if: steps.guard.outputs.skip != 'true' && !cancelled() && env.MODE == 'loop'
+        run: |
+          for i in 1 2 3; do
+            gh workflow run collector.yml --ref main -R "$GITHUB_REPOSITORY" -f mode=loop -f chain=true && {
+              echo "### 🔁 다음 릴레이 수집 런을 예약했습니다." >> "$GITHUB_STEP_SUMMARY"; exit 0; }
+            sleep $(( i * 15 ))
+          done
+          echo "::warning::Relay dispatch failed — hourly watchdog schedule will restart the loop."

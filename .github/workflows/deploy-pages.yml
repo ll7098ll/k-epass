@@ -3,14 +3,8 @@ name: Deploy K-EPASS to GitHub Pages
 on:
   push:
     branches: [main]
-  schedule:
-    - cron: '28,58 * * * *'
+  # 주기 수집은 collector.yml(30분 상주 릴레이)이 담당하고, 신규 데이터가 있을 때 이 워크플로를 디스패치합니다.
   workflow_dispatch:
-    inputs:
-      collect:
-        description: 'Run 42-channel live collection before deploy'
-        type: boolean
-        default: true
 
 permissions:
   contents: read
@@ -24,13 +18,29 @@ concurrency:
 
 jobs:
   build:
-    name: Collect Snapshot & Build Static Site
+    name: Build Static Site from Latest Snapshot
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Restore accumulated SQLite DB cache
+      - name: Load latest snapshot from data branch
+        id: snapshot
+        run: |
+          mkdir -p frontend/public/data
+          if git fetch --depth=1 origin data 2>/dev/null && git cat-file -e origin/data:public-data/documents.json 2>/dev/null; then
+            for f in $(git ls-tree --name-only origin/data public-data/); do
+              git show "origin/data:$f" > "frontend/public/data/$(basename "$f")"
+            done
+            git show origin/data:meta.json || true
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            echo "data branch snapshot not found — falling back to export from cached/sample DB"
+          fi
+
+      - name: Fallback — restore cached DB
+        if: steps.snapshot.outputs.found != 'true'
         uses: actions/cache/restore@v4
         with:
           path: education_policy.db
@@ -39,35 +49,22 @@ jobs:
             kepass-db-v2-
             kepass-db-
 
-      - name: Set up Python
+      - name: Fallback — set up Python
+        if: steps.snapshot.outputs.found != 'true'
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: backend/requirements.txt
 
-      - name: Install backend dependencies
-        run: pip install -r backend/requirements.txt
-
-      - name: Collect latest policies and export static JSON snapshot
-        timeout-minutes: 8
+      - name: Fallback — export static JSON snapshot
+        if: steps.snapshot.outputs.found != 'true'
         env:
-          SHOULD_COLLECT: ${{ github.event_name != 'workflow_dispatch' || inputs.collect }}
+          TZ: Asia/Seoul
           KEPASS_TRIGGER_EVENT: ${{ github.event_name }}
         run: |
-          if [ "$SHOULD_COLLECT" = "true" ]; then
-            python backend/export_static_site.py --collect --refresh-report
-          else
-            python backend/export_static_site.py
-          fi
-          python -c "import sqlite3; c=sqlite3.connect('education_policy.db'); c.execute('PRAGMA wal_checkpoint(TRUNCATE);'); res=c.execute('PRAGMA integrity_check;').fetchall(); c.close(); assert res==[('ok',)], f'DB integrity failed: {res}'"
-
-      - name: Save accumulated SQLite DB cache
-        if: success()
-        uses: actions/cache/save@v4
-        with:
-          path: education_policy.db
-          key: kepass-db-v2-${{ github.run_id }}
+          pip install -r backend/requirements.txt
+          python backend/export_static_site.py
 
       - name: Set up Node.js
         uses: actions/setup-node@v4

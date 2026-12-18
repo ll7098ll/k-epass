@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [3.0.1] - 2026-12-18
+
+### Fixed
+- **GitHub 자동 수집 30분 간격 보장 (`.github/workflows/collector.yml`, `.github/scripts/collector_loop.sh`)**: GitHub `schedule` 이벤트 지연으로 실제 수집이 4~7시간 간격으로만 돌던 문제를 "상주 루프 + 자가 릴레이 + 매시 워치독" 구조로 교체. 매 `:00`/`:30` 수집, 신규 문서 발생 시(또는 2시간마다) Pages 자동 재배포.
+- **누적 DB 영속화**: 7일 미사용 시 퇴거될 수 있던 `actions/cache` 단독 저장을 `data` 브랜치(단일 커밋 강제 푸시, 히스토리 비대화 없음) 주 저장소 + 캐시 보조 백업으로 변경. 사이클마다 `integrity_check` 실패 시 직전 DB로 자동 롤백.
+- `deploy-pages.yml`은 수집 없이 `data` 브랜치 스냅샷만 빌드·배포(단일 작성자 원칙), 정적 스냅샷에 다음 수집 예정 시각(`next_run_at`) 표시.
+
+---
+
 ## [3.0.0] - 2026-12-16
 
 ### Added

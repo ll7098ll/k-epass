@@ -163,7 +163,11 @@ def export_static_snapshot(
 
     out_path = Path(output_dir)
     out_path.mkdir(parents=True, exist_ok=True)
-    generated_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    now_utc = datetime.datetime.now(datetime.timezone.utc)
+    generated_at = now_utc.isoformat()
+    # GitHub Actions 상주 수집기(collector.yml)는 매 :00/:30에 수집하므로 다음 슬롯을 안내
+    next_slot = (now_utc + datetime.timedelta(minutes=30 - now_utc.minute % 30)).replace(second=0, microsecond=0)
+    next_run_at = next_slot.isoformat()
 
     db = SessionLocal()
     try:
@@ -223,7 +227,7 @@ def export_static_snapshot(
             "autosave": {
                 "enabled": True,
                 "interval_minutes": 30,
-                "next_run_at": None,
+                "next_run_at": next_run_at,
                 "mode": "github-pages",
             },
             "generated_at": generated_at,
@@ -292,7 +296,7 @@ def export_static_snapshot(
                 "enabled": bool(cfg.enabled) if cfg else True,
                 "interval_minutes": 30,
                 "enabled_groups": _parse_groups(cfg.enabled_groups if cfg else None),
-                "next_run_at": None,
+                "next_run_at": next_run_at,
                 "running": False,
                 "scanned_sources": TOTAL_CHANNEL_COUNT,
                 "total_sources": TOTAL_CHANNEL_COUNT,
@@ -352,6 +356,11 @@ def main() -> None:
         action="store_true",
         help="Generate/refresh today's overall summary report before exporting",
     )
+    parser.add_argument(
+        "--summary-json",
+        default=None,
+        help="Optional path to write the machine-readable run summary (used by GitHub Actions collector)",
+    )
     args = parser.parse_args()
 
     result = export_static_snapshot(
@@ -360,6 +369,10 @@ def main() -> None:
         refresh_report=args.refresh_report,
     )
     print(json.dumps(result, ensure_ascii=False, indent=2))
+    if args.summary_json:
+        Path(args.summary_json).write_text(
+            json.dumps(result, ensure_ascii=False, default=str), encoding="utf-8"
+        )
 
 
 if __name__ == "__main__":
