@@ -100,7 +100,7 @@
 
 ## 🚀 빠른 시작 (Quick Start)
 
-설치 없이 바로 체험하려면 **GitHub Pages 자동 갱신 대시보드**([https://ll7098ll.github.io/k-epass/](https://ll7098ll.github.io/k-epass/))에 접속하세요. GitHub Actions가 매시 28분·58분(30분 주기)마다 42개 채널을 수집하고 Actions 캐시로 누적 DB를 유지하며 정적 스냅샷을 자동 배포합니다.
+설치 없이 바로 체험하려면 **GitHub Pages 자동 갱신 대시보드**([https://ll7098ll.github.io/k-epass/](https://ll7098ll.github.io/k-epass/))에 접속하세요. `.github/workflows/collector.yml`이 30분 간격 상주 루프·자동 릴레이·매시 17분 워치독으로 42개 채널을 수집해 영속 **`data` 브랜치**(및 `actions/cache` 보조 백업)에 누적 DB와 정적 JSON을 저장하고, `.github/workflows/deploy-pages.yml`이 최신 스냅샷을 자동 배포합니다.
 
 로컬 PC에서 실시간 SSE 오토세이브·수동 수집·DB 영구 저장을 모두 사용하려면 아래 방법으로 실행하세요. 이 저장소에는 클론 직후 대시보드·지식 연결망·보고서를 바로 탐색할 수 있도록 **초기 샘플 SQLite 데이터베이스(`education_policy.db`, 정책 문서 426건 · 동향 보고서 16건)**가 포함되어 있습니다. 별도의 API 키 설정 없이 바로 실행됩니다.
 
@@ -149,11 +149,11 @@ npm run dev
 
 | 기능 영역 | 지원 내용 |
 | :--- | :--- |
-| **3탭 통합 워크스페이스 & `⌘K`** | `정책 목록` · `동향` · `보고서` 반응형 3탭(모바일 하단 3탭 `BottomMobileNav`) + 글로벌 `⌘K`/`Ctrl+K` 커맨드 팔레트 + View Transitions 전환 |
-| **다차원 정책 피드 (`PolicyFeedView`)** | 12대 분야 · 5대 문서유형 · 지역/해외 · 기간(7/30/90/365일) · 정렬(최신순/중요도순/오래된순) · 교차 검색 · 스크랩 보관함 · CSV(UTF-8 BOM) 내보내기 |
-| **동향 · 지식 연결망 (`InsightsView`)** | 키워드 워드클라우드 ↔ 60fps HTML5 Canvas 물리 시뮬레이션 연결망(로컬 깊이 탐색·타임랩스·하이브리드 문서 노드·전체화면 인스펙터·원문 드릴다운) |
-| **수집 제어 센터 (`CollectModal`)** | 5대 데이터군 선택, `APScheduler` 자동수집 ON/OFF 및 주기(10/20/30/60분) 설정, 실시간 SSE 진행률 표시, 최근 수집 이력 조회 |
-| **공문서 동향 보고서 (`ReportsView`)** | 테마·기간별 6대 챕터(Ⅰ~Ⅵ) 보고서 생성, 자동 목차(TOC), Markdown 복사/다운로드, A4 인쇄 최적화(`print.css`) |
+| **3탭 통합 워크스페이스 & `⌘K`** | `정책 목록` · `동향` · `보고서` 반응형 3탭(모바일 하단 3탭 `BottomMobileNav`) + 글로벌 `⌘K`/`Ctrl+K` 커맨드 팔레트 + View Transitions 전환 + URL 딥링크 |
+| **다차원 정책 피드 (`PolicyFeedView`)** | SQLite FTS5(`trigram`) 전문 검색 · 12대 분야 · 5대 문서유형 · 지역/해외 · 기간(7/30/90/365일) · 정렬 · 첨부 HWPX/PDF 1차 본문 보강 · SQLite 스크랩 폴더/검토 메모 · CSV(UTF-8 BOM) 내보내기 |
+| **동향 · 비교분석 스튜디오 (`InsightsView` · `CompareStudio`)** | 워드클라우드 ↔ 60fps HTML5 Canvas 지식 연결망(깊이 탐색·타임랩스·하이브리드 문서 노드·PNG 저장) + 급상승 의제(Burst)·16개 시도 확산 히트맵·국내 vs 해외 비교·5단계 정책 생애주기·일정 캘린더 |
+| **수집 · 워치리스트 · 로컬 AI 모달** | `CollectModal`(5대 데이터군·`APScheduler` 주기·SSE 진행률·채널 헬스), `WatchModal`(키워드 알림 규칙·Webhook·맞춤 RSS 2.0), `AiAssistantModal`(선택형 로컬 Ollama/OpenAI 호환 요약·번역·인용 RAG) |
+| **공문서 동향 보고서 (`ReportsView`)** | 테마·기간·스크랩 기반 6대 챕터(Ⅰ~Ⅵ) 보고서 생성, 클릭 가능한 원문 인용, 자동 목차(TOC), Markdown · 네이티브 `.hwpx`/`.docx` 내보내기, A4 인쇄 최적화(`print.css`) |
 
 ---
 
@@ -162,23 +162,32 @@ npm run dev
 ```text
 k-epass/
 ├─ backend/                                # FastAPI 백엔드 서버
-│  ├─ agents/                              # 로컬 규칙·텍스트 마이닝 엔진
-│  │  ├─ classifier_agent.py               # 12대 영역·학교급·영향도·원문 발췌
-│  │  ├─ keyword_engine.py                 # TF-IDF·동시출현 연결망·군집·인사이트 합성
-│  │  ├─ report_agent.py                   # 6대 챕터(Ⅰ~Ⅵ) 사실 기반 동향 보고서
-│  │  └─ translate_agent.py                # 해외 문서 국가/기관 키워드 태깅
+│  ├─ agents/                              # 로컬 규칙·텍스트 마이닝·비교·알림·선택형 AI 엔진 (7모듈)
+│  │  ├─ classifier_agent.py               # 12대 영역·직교 권역·학교급·영향도·예산/일정·원문 발췌
+│  │  ├─ compare_engine.py                 # 16개 시도 히트맵·국내 vs 해외 비교·5단계 생애주기·유사 정책
+│  │  ├─ keyword_engine.py                 # 한영 브리지·Burst·TF-IDF·동시출현 연결망·군집·인사이트
+│  │  ├─ llm_adapter.py                    # 선택형 로컬 AI 어댑터 (Ollama/OpenAI 호환, 기본 none)
+│  │  ├─ report_agent.py                   # 6대 챕터(Ⅰ~Ⅵ) 사실 기반 동향 보고서 및 원문 인용
+│  │  ├─ translate_agent.py                # 해외 문서 국가/기관 키워드 태깅
+│  │  └─ watch_engine.py                   # 키워드 워치리스트 매칭·SSRF 검증 Webhook·맞춤 RSS 2.0
+│  ├─ exporters/                           # 네이티브 공문서 내보내기
+│  │  └─ doc_exporter.py                   # 보고서 .hwpx / .docx 네이티브 공문서 생성기
+│  ├─ parsers/                             # 1차 공문서 첨부 파서
+│  │  └─ attachment_parser.py              # HWPX/PDF 첨부 텍스트·예산·마감일 추출 및 SSRF 방어
 │  ├─ scrapers/                            # 42개 채널 수집 엔진 (5대 데이터군)
 │  │  ├─ base_scraper.py                   # 수집기 공통 베이스 및 데이터 진위 규약
 │  │  ├─ kr_scraper.py                     # 교육부 공식 수집기 + 16개 시도교육청 레지스트리
 │  │  ├─ kr_official_regional_scraper.py   # 시도교육청 3계층(HTML/Playwright/RSS) 수집기
 │  │  ├─ global_scraper.py                 # 해외 11개국·OECD·UNESCO 수집기
-│  │  └─ extended_scrapers.py              # 14개 확장 채널 (연구·언론·입법·arXiv/학술)
-│  ├─ tests/                               # 백엔드 자동 단위·통합 테스트 (23건)
-│  ├─ database.py                          # SQLAlchemy ORM(4테이블), SQLite WAL, 자동 마이그레이션
+│  │  ├─ extended_scrapers.py              # 14개 확장 채널 (연구·언론·입법·arXiv/학술)
+│  │  └─ open_api_scrapers.py              # 공공 Open API 연동 보조 수집기
+│  ├─ tests/                               # 백엔드 자동 단위·통합 테스트 (9파일 · 52건)
+│  ├─ database.py                          # SQLAlchemy ORM(10테이블), FTS5(trigram), SQLite WAL, 자동 마이그레이션
 │  ├─ event_bus.py                         # 스레드 안전 SSE 실시간 이벤트 브로드캐스터
 │  ├─ export_static_site.py                # GitHub Pages 정적 JSON 스냅샷 생성기 (Actions 연동)
 │  ├─ launcher.py                          # Windows 단독 실행파일(.exe) 진입점 (포트 자동 탐색·브라우저 오픈)
-│  ├─ main.py                              # 14개 REST/SSE API, APScheduler, 단일 포트 SPA 서빙
+│  ├─ main.py                              # 45개 REST/SSE API, APScheduler, 단일 포트 SPA 서빙
+│  ├─ mcp_server.py                        # 외부 AI 에이전트용 JSON-RPC 2.0 stdio MCP 서버 (6도구)
 │  └─ requirements.txt
 ├─ frontend/                               # React 19 + Vite 8 + Tailwind v4 + Base UI
 │  ├─ src/
@@ -186,25 +195,28 @@ k-epass/
 │  │  ├─ constants/categories.js           # 12대 정책 분야·문서유형·지역·테마 상수
 │  │  ├─ lib/cn.js                         # clsx + tailwind-merge 클래스 유틸
 │  │  ├─ components/
-│  │  │  ├─ analytics/                     # InsightsView, WordCloud, 60fps Canvas Graph 엔진(graph/)
+│  │  │  ├─ analytics/                     # InsightsView, CompareStudio, WordCloud, 60fps Canvas Graph 엔진(graph/)
 │  │  │  ├─ brand/                         # K-Beacon Prism 브랜드 CI (BrandLogo.jsx)
 │  │  │  ├─ feed/                          # PolicyFeedView, PolicyCard, PolicyDetailModal
 │  │  │  ├─ layout/                        # TopHeader, BottomMobileNav, CommandPalette(⌘K)
-│  │  │  ├─ panels/                        # CollectModal, ReportsView, MarkdownViewer
+│  │  │  ├─ panels/                        # CollectModal, WatchModal, AiAssistantModal, ReportsView, MarkdownViewer
 │  │  │  └─ ui/                            # Base UI + CVA 디자인 프리미티브 (Button, Dialog 등)
 │  │  ├─ styles/                           # tokens.css, graph.css, markdown.css, print.css
-│  │  └─ App.jsx                           # 전역 상태, SSE 구독, 3탭 라우팅, 코드 스플리팅
+│  │  └─ App.jsx                           # 전역 상태, SSE 구독, 3탭 라우팅, 워크스페이스·알림·AI 연동
 │  └─ package.json
 ├─ docs/                                   # 개발 문서 허브 및 시각화 자산
 │  ├─ assets/                              # K-Beacon Prism 배너, 아키텍처 워크플로, 기능 아이콘
 │  ├─ README.md                            # 전체 문서 목차 허브
-│  ├─ API.md                               # 14개 REST/SSE API 상세 명세서
+│  ├─ API.md                               # 45개 REST/SSE API 상세 명세서 (v3.0)
 │  ├─ USER_GUIDE.md                        # 실무 사용자 매뉴얼 및 FAQ
 │  ├─ SCRAPERS.md                          # 42개 수집 채널(5대 데이터군) 및 확장 규약
 │  ├─ DEVELOPMENT.md                       # 로컬 개발·검증·확장 안내서
-│  └─ DEPLOYMENT.md                        # 단일 포트·Docker·Nginx(SSE 포함) 배포 가이드
-├─ .github/                                # GitHub Actions CI, 이슈·PR 템플릿
-├─ ARCHITECTURE.md                         # 시스템 구조도, SSE/오토세이브 시퀀스, 4테이블 DB 스키마
+│  ├─ DEPLOYMENT.md                        # 30분 상주 수집(data 브랜치)·단일 포트·Docker·Nginx 배포 가이드
+│  └─ MCP_SERVER.md                        # 로컬 stdio MCP 서버(6도구) 연동 가이드
+├─ .github/
+│  ├─ workflows/                           # ci.yml, collector.yml(30분 상주+릴레이), deploy-pages.yml
+│  └─ scripts/collector_loop.sh            # 30분 주기 수집·data 브랜치 영속화 루프 스크립트
+├─ ARCHITECTURE.md                         # 시스템 구조도, SSE/오토세이브 시퀀스, 10테이블+FTS5 DB 스키마
 ├─ education_policy.db                     # 초기 샘플 SQLite DB (정책 문서 426건, 동향 보고서 16건)
 ├─ run_system.bat                          # Windows 원클릭 실행 스크립트
 ├─ build_exe.bat                           # Windows 단독 실행파일(release/K-EPASS.exe) 빌드 스크립트
@@ -216,12 +228,12 @@ k-epass/
 ## 📚 개발 문서 허브
 
 * 📖 [**전체 문서 목차 (docs/README.md)**](./docs/README.md) : K-EPASS 문서 체계 한눈에 보기
-* 🏛️ [**시스템 아키텍처 (ARCHITECTURE.md)**](./ARCHITECTURE.md) : Mermaid 시스템 구조도, 오토세이브·SSE 시퀀스, SQLite WAL 4테이블 스키마
-* 🧩 [**REST & SSE API 명세서 (docs/API.md)**](./docs/API.md) : 14개 엔드포인트, SSE 이벤트 포맷, 요청/응답 JSON 및 cURL 예시
-* 🧭 [**사용자 가이드 (docs/USER_GUIDE.md)**](./docs/USER_GUIDE.md) : 즉시 실행, 수집 제어 센터, 12대 분야 필터, 지식 연결망 스튜디오, 6대 챕터 보고서·FAQ
+* 🏛️ [**시스템 아키텍처 (ARCHITECTURE.md)**](./ARCHITECTURE.md) : Mermaid 시스템 구조도, 오토세이브·SSE 시퀀스, SQLite WAL 10개 테이블 + FTS5 스키마
+* 🧩 [**REST & SSE API 명세서 (docs/API.md)**](./docs/API.md) : v3.0 45개 엔드포인트, SSE 이벤트 포맷, 요청/응답 JSON 및 cURL 예시
+* 🧭 [**사용자 가이드 (docs/USER_GUIDE.md)**](./docs/USER_GUIDE.md) : 즉시 실행, 수집 제어 센터, 12대 분야 필터, 지식 연결망·비교분석 스튜디오, 6대 챕터 보고서·FAQ
 * 🌐 [**42개 수집 채널 레퍼런스 (docs/SCRAPERS.md)**](./docs/SCRAPERS.md) : 5대 데이터군(보도자료·국책연구·교육언론·정책입법·해외학술) 수집 명세 및 확장 규약
 * 🛠️ [**개발 안내서 (docs/DEVELOPMENT.md)**](./docs/DEVELOPMENT.md) : 로컬 개발 환경, 52건 테스트·Oxlint·Vite 빌드 검증, 정적 스냅샷 검증, 수집기·키워드 엔진·UI 확장 절차
-* 🚢 [**배포 가이드 (docs/DEPLOYMENT.md)**](./docs/DEPLOYMENT.md) : GitHub Pages 30분 자동 스냅샷 배포, 단일 포트 운영, Docker 컨테이너, Nginx HTTPS + SSE 리버스 프록시 구성, SQLite WAL 백업
+* 🚢 [**배포 가이드 (docs/DEPLOYMENT.md)**](./docs/DEPLOYMENT.md) : GitHub Pages 30분 상주 수집(`data` 브랜치) 및 자동 스냅샷 배포, 단일 포트 운영, Docker 컨테이너, Nginx HTTPS + SSE 리버스 프록시 구성, SQLite WAL 백업
 * 🤖 [**로컬 MCP 서버 가이드 (docs/MCP_SERVER.md)**](./docs/MCP_SERVER.md) : 외부 AI 에이전트(Claude Desktop·Cursor·Antigravity)용 6개 도구 stdio MCP 서버 연동 가이드
 * 🤝 [**기여 가이드 (CONTRIBUTING.md)**](./CONTRIBUTING.md) · 🛡️ [**보안 정책 (SECURITY.md)**](./SECURITY.md) · 📜 [**행동 강령 (CODE_OF_CONDUCT.md)**](./CODE_OF_CONDUCT.md) · 📝 [**변경 이력 (CHANGELOG.md)**](./CHANGELOG.md)
 

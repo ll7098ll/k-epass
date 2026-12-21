@@ -25,7 +25,7 @@ flowchart TB
 
     subgraph BackendSystem ["Backend (FastAPI / Python · Port 8000)"]
         direction TB
-        MainAPI["FastAPI 서버 (main.py)\n35+ REST/SSE API + Single-Port SPA 서빙"]
+        MainAPI["FastAPI 서버 (main.py)\n45개 REST/SSE API + Single-Port SPA 서빙"]
         Scheduler["APScheduler (BackgroundScheduler)\n주기 자동수집 (기본 20분, 5~180분)"]
         EventBus["RealtimeEventBus (event_bus.py)\n스레드 안전 SSE 브로드캐스터 (/api/stream)"]
 
@@ -45,7 +45,7 @@ flowchart TB
         end
 
         subgraph Storage ["데이터베이스 (SQLite WAL + FTS5 trigram)"]
-            DB[("education_policy.db\n9개 테이블 + FTS5 전문 검색 가상 테이블")]
+            DB[("education_policy.db\n10개 핵심 테이블 + FTS5 전문 검색 가상 테이블")]
         end
     end
 
@@ -54,9 +54,9 @@ flowchart TB
         AppShell["App.jsx (전역 상태 · EventSource SSE · 3탭 전환 · ⌘K)"]
 
         subgraph Views ["3탭 통합 워크스페이스 & 모달"]
-            Feed["정책 목록 (PolicyFeedView)\n12대 분야·5대 유형·지역·기간·정렬·CSV"]
-            Trends["동향 스튜디오 (InsightsView)\n워드클라우드 · 60fps Canvas 지식 연결망 · 타임랩스"]
-            Reports["보고서 (ReportsView)\n6대 챕터 생성기 · 자동 TOC · MD/A4 인쇄"]
+            Feed["정책 목록 (PolicyFeedView)\nFTS5 검색·12대 분야·5대 유형·워크스페이스·CSV"]
+            Trends["동향·비교 스튜디오 (InsightsView · CompareStudio)\n워드클라우드 · 60fps 연결망 · 시도 히트맵 · 국내vs해외 · 생애주기"]
+            Reports["보고서 (ReportsView)\n6대 챕터 생성기 · 자동 TOC · MD/HWPX/DOCX/A4 인쇄"]
             Modals["제어 모달 & 팔레트\nCollectModal · PolicyDetailModal · WatchModal · AiAssistantModal · CommandPalette"]
         end
 
@@ -132,38 +132,54 @@ sequenceDiagram
 ```text
 k-epass/
 ├── backend/                                 # FastAPI 백엔드 서버
-│   ├── agents/                              # 로컬 규칙·텍스트 마이닝 엔진 (Zero API Key)
-│   │   ├── classifier_agent.py              # 12대 영역·6대 학교급·영향도·수혜 타깃·원문 발췌
-│   │   ├── keyword_engine.py                # 보일러플레이트 정제·도메인 사전·TF-IDF·동시출현·군집
-│   │   ├── report_agent.py                  # 6대 챕터(Ⅰ~Ⅵ) 사실 기반 동향 보고서 생성
-│   │   └── translate_agent.py               # 해외 문서 원문 보존 + 국가/기관 키워드 태깅
+│   ├── agents/                              # 로컬 규칙·텍스트 마이닝·비교·알림·선택형 AI 엔진 (7모듈)
+│   │   ├── classifier_agent.py              # 12대 영역·직교 권역·6대 학교급·영향도·예산/일정·원문 발췌
+│   │   ├── compare_engine.py                # 16개 시도 히트맵·국내 vs 해외 비교·5단계 생애주기·유사 정책
+│   │   ├── keyword_engine.py                # 한영 브리지·Burst·보일러플레이트 정제·TF-IDF·동시출현·군집
+│   │   ├── llm_adapter.py                   # 선택형 로컬 AI 어댑터 (Ollama/OpenAI 호환, 기본 none)
+│   │   ├── report_agent.py                  # 6대 챕터(Ⅰ~Ⅵ) 사실 기반 동향 보고서 및 원문 인용 생성
+│   │   ├── translate_agent.py               # 해외 문서 원문 보존 + 국가/기관 키워드 태깅
+│   │   └── watch_engine.py                  # 키워드 워치리스트 매칭·SSRF 검증 Webhook·맞춤 RSS 2.0
+│   ├── exporters/                           # 네이티브 공문서 내보내기
+│   │   └── doc_exporter.py                  # 보고서 .hwpx / .docx 네이티브 공문서 생성기
+│   ├── parsers/                             # 1차 공문서 첨부 파서
+│   │   └── attachment_parser.py             # HWPX/PDF 첨부 본문·예산·마감일 추출 및 SSRF 방어
 │   ├── scrapers/                            # 42개 채널 수집 엔진 (5대 데이터군)
 │   │   ├── base_scraper.py                  # 수집기 베이스 클래스 및 데이터 진위 규약
 │   │   ├── kr_scraper.py                    # 교육부 직접 수집 + 16개 시도교육청 레지스트리
 │   │   ├── kr_official_regional_scraper.py  # 시도교육청 3계층(HTML / Playwright / RSS)
 │   │   ├── global_scraper.py                # 해외 11개국 및 OECD·UNESCO 수집기
-│   │   └── extended_scrapers.py             # 14개 확장 채널(연구·언론·입법·arXiv/학술) + normalize_url
-│   ├── tests/                               # 자동 단위·통합 테스트 (23건)
+│   │   ├── extended_scrapers.py             # 14개 확장 채널(연구·언론·입법·arXiv/학술) + normalize_url
+│   │   └── open_api_scrapers.py             # 공공 Open API 연동 보조 수집기
+│   ├── tests/                               # 자동 단위·통합 테스트 (9파일 · 52건)
 │   │   ├── test_data_integrity.py           # 스크레이퍼 진위·규칙 분류·보고서 테스트
 │   │   ├── test_keyword_network_and_insights.py # 키워드·동시출현·12대 분류·인사이트 API 테스트
 │   │   ├── test_autosave_and_extended.py    # WAL·URL정규화·14개 확장채널·SSE·오토세이브 API 테스트
-│   │   └── test_security_and_client.py      # 로컬 CORS 화이트리스트·수집 상태 테스트
-│   ├── database.py                          # SQLAlchemy ORM(4테이블), SQLite WAL, 자동 마이그레이션
+│   │   ├── test_m1_upgrades.py              # FTS5·HWPX/PDF 첨부 파싱·직교 분류·채널 헬스 테스트
+│   │   ├── test_m2_intelligence.py          # 시도 비교·국내vs해외·정책 생애주기·유사 정책 테스트
+│   │   ├── test_m3_workbench_and_export.py  # 워크스페이스·워치리스트·RSS·HWPX/DOCX 출력 테스트
+│   │   ├── test_m4_ai_and_mcp.py            # 선택형 로컬 AI 어댑터 및 stdio MCP 서버 6도구 테스트
+│   │   ├── test_security_and_client.py      # 로컬 CORS 화이트리스트·수집 상태 테스트
+│   │   └── test_static_export.py            # GitHub Pages 정적 스냅샷 내보내기 검증
+│   ├── database.py                          # SQLAlchemy ORM(10테이블), FTS5(trigram), SQLite WAL, 자동 마이그레이션
 │   ├── event_bus.py                         # 스레드 안전 SSE 이벤트 브로드캐스터
+│   ├── export_static_site.py                # GitHub Pages 정적 JSON 스냅샷 생성기
 │   ├── launcher.py                          # PyInstaller 단독 실행파일(.exe) 진입점
-│   ├── main.py                              # 14개 REST/SSE API, APScheduler, SPA 단일 포트 서빙
+│   ├── main.py                              # 45개 REST/SSE API, APScheduler, SPA 단일 포트 서빙
+│   ├── mcp_server.py                        # 외부 AI 에이전트용 JSON-RPC 2.0 stdio MCP 서버 (6도구)
 │   └── requirements.txt
 │
 ├── frontend/                                # React 19 + Vite 8 + Tailwind v4 + Base UI
 │   ├── public/
 │   │   └── favicon.svg                      # K-Beacon Prism 브랜드 파비콘
 │   ├── src/
-│   │   ├── api/client.js                    # 상대 경로 API 베이스 (`''`)
+│   │   ├── api/                             # 로컬 API 클라이언트(client.js) + 정적 어댑터(staticApi.js)
 │   │   ├── constants/categories.js          # 12대 분야·5대 문서유형·지역·보고서 테마 상수
 │   │   ├── lib/cn.js                        # clsx + tailwind-merge 유틸리티
 │   │   ├── components/
-│   │   │   ├── analytics/                   # 동향 · 지식 연결망 스튜디오
-│   │   │   │   ├── InsightsView.jsx         # 다차원 필터 + KPI + 워드클라우드/그래프 전환
+│   │   │   ├── analytics/                   # 동향 · 비교분석 · 지식 연결망 스튜디오
+│   │   │   │   ├── InsightsView.jsx         # 다차원 필터 + KPI + 워드클라우드/그래프/비교분석 전환
+│   │   │   │   ├── CompareStudio.jsx        # 16개 시도 히트맵·국내vs해외·5단계 생애주기·일정 캘린더
 │   │   │   │   ├── KeywordWordCloud.jsx     # 인터랙티브 워드클라우드
 │   │   │   │   ├── KeywordNetworkGraph.jsx  # 60fps Canvas 연결망 컨테이너·인스펙터·전체화면
 │   │   │   │   └── graph/                   # 명령형 60fps 물리/렌더 엔진 (React re-render 분리)
@@ -176,16 +192,18 @@ k-epass/
 │   │   │   ├── brand/
 │   │   │   │   └── BrandLogo.jsx            # K-Beacon Prism CI 마크 및 워드마크
 │   │   │   ├── feed/
-│   │   │   │   ├── PolicyFeedView.jsx       # 다차원 필터·정렬·CSV·보관함 피드 뷰
+│   │   │   │   ├── PolicyFeedView.jsx       # FTS5 검색·다차원 필터·정렬·CSV·워크스페이스 피드 뷰
 │   │   │   │   ├── PolicyCard.jsx           # 정책 카드 (유형·분야·영향도·요약·스크랩)
-│   │   │   │   └── PolicyDetailModal.jsx    # 원문·첨부파일·키워드·A4 인쇄 상세 모달
+│   │   │   │   └── PolicyDetailModal.jsx    # 원문·첨부파일·키워드·검토 메모·A4 인쇄 상세 모달
 │   │   │   ├── layout/
-│   │   │   │   ├── TopHeader.jsx            # 브랜드 CI·3탭 캡슐 내비·검색+⌘K·수집·테마
+│   │   │   │   ├── TopHeader.jsx            # 브랜드 CI·3탭 캡슐 내비·검색+⌘K·수집·알림·AI·테마
 │   │   │   │   ├── BottomMobileNav.jsx      # 모바일 하단 3탭 내비게이션
 │   │   │   │   └── CommandPalette.jsx       # 글로벌 ⌘K / Ctrl+K 키보드 커맨드 팔레트
 │   │   │   ├── panels/
-│   │   │   │   ├── CollectModal.jsx         # 오토세이브 설정·5대 데이터군·실시간 진행률·이력
-│   │   │   │   ├── ReportsView.jsx          # 보고서 생성기·아카이브·자동 TOC·내보내기/인쇄
+│   │   │   │   ├── CollectModal.jsx         # 오토세이브 설정·5대 데이터군·실시간 진행률·채널 헬스
+│   │   │   │   ├── WatchModal.jsx           # 키워드 워치리스트 규칙·알림함·맞춤 RSS 2.0
+│   │   │   │   ├── AiAssistantModal.jsx     # 선택형 로컬 AI 코파일럿 및 MCP 연동 설정
+│   │   │   │   ├── ReportsView.jsx          # 보고서 생성기·아카이브·자동 TOC·HWPX/DOCX/인쇄
 │   │   │   │   └── MarkdownViewer.jsx       # 표·개조식 마크다운 렌더러
 │   │   │   └── ui/                          # Base UI + CVA 디자인 프리미티브
 │   │   │       ├── Badge.jsx · Button.jsx · Controls.jsx · Dialog.jsx
@@ -201,7 +219,10 @@ k-epass/
 │   ├── vite.config.js                       # Tailwind v4 플러그인, Rolldown 코드 스플리팅, /api 프록시
 │   └── package.json
 │
-├── docs/                                    # 기술·운영·사용자 문서 허브 및 SVG 자산
+├── .github/
+│   ├── workflows/                           # ci.yml, collector.yml(30분 상주+릴레이), deploy-pages.yml
+│   └── scripts/collector_loop.sh            # 30분 주기 수집·data 브랜치 영속화 루프 스크립트
+├── docs/                                    # 기술·운영·사용자·MCP 문서 허브 및 SVG 자산
 ├── run_system.bat                           # Windows 원클릭 실행 스크립트
 ├── build_exe.bat                            # Windows 단독 실행파일(.exe) PyInstaller 빌드 스크립트
 └── education_policy.db                      # SQLite WAL 데이터베이스 (샘플 426건·보고서 16건)
@@ -228,7 +249,8 @@ k-epass/
 - **기간·정렬·검색**: 최근 7/30/90/365일, 최신순/중요도순/오래된순/관련도순, SQLite FTS5(`trigram`) 전문 검색(260ms 디바운스 + `AbortController`)
 
 ### 4.4 GitHub Pages 정적 스냅샷 모드 (`VITE_STATIC_MODE=true`)
-- `.github/workflows/deploy-pages.yml`이 `main` 푸시, 매시 28분·58분 스케줄(`28,58 * * * *`), 수동 실행 시 `actions/cache`로 누적 `education_policy.db`를 복원한 뒤 `backend/export_static_site.py --collect --refresh-report`로 42개 채널을 수집하고 `PRAGMA wal_checkpoint(TRUNCATE)` 및 `PRAGMA integrity_check`를 검증합니다.
+- `.github/workflows/collector.yml`이 **상주 루프 + 릴레이** 방식으로 30분 간격(:00/:30) 수집을 수행합니다. 한 번 기동되면 약 5.4시간 동안 `.github/scripts/collector_loop.sh`로 42개 채널을 수집해 결과 DB·JSON 스냅샷을 `data` 브랜치에 커밋하고 `deploy-pages.yml`을 디스패치하며, 예산 소진 직전 `workflow_dispatch(chain=true)`로 자기 자신을 재실행합니다. 매시 17분 schedule은 릴레이가 끊겼을 때만 새 루프를 띄우는 워치독입니다.
+- `.github/workflows/deploy-pages.yml`은 `main` 푸시·디스패치·수동 실행 시 `data` 브랜치의 최신 `public-data/*.json` 스냅샷을 `frontend/public/data/`로 불러오고(없으면 캐시/샘플 DB에서 추출) 정적 번들을 빌드합니다.
 - 추출된 `frontend/public/data/*.json` 스냅샷과 정적 번들(`frontend/dist`)이 GitHub Pages(`https://ll7098ll.github.io/k-epass/`)로 자동 배포되며, 워크플로 재실행 시 기존 중복 `github-pages` 아티팩트를 정리합니다.
 - 프론트엔드의 `frontend/src/api/staticApi.js`는 `cache: 'no-cache'`로 최신 JSON 스냅샷을 불러와 v3.0 비교분석 스튜디오·워크스페이스·워치리스트·클라이언트 보고서 생성까지 백엔드 없이 처리합니다.
 
@@ -251,7 +273,7 @@ k-epass/
 
 ## 6. 데이터베이스 구조 (`education_policy.db`, SQLite WAL)
 
-애플리케이션 기동 시 SQLite 연결마다 `PRAGMA journal_mode=WAL;`, `PRAGMA synchronous=NORMAL;`, `PRAGMA busy_timeout=5000;`을 적용해 백그라운드 오토세이브 쓰기와 프론트엔드 조회 동시성을 확보합니다. `init_db()`는 4개 테이블과 누락 컬럼·인덱스를 자동 마이그레이션합니다.
+애플리케이션 기동 시 SQLite 연결마다 `PRAGMA journal_mode=WAL;`, `PRAGMA synchronous=NORMAL;`, `PRAGMA busy_timeout=5000;`을 적용해 백그라운드 오토세이브 쓰기와 프론트엔드 조회 동시성을 확보합니다. `init_db()`는 10개 테이블(+ FTS5 가상 테이블)과 누락 컬럼·인덱스를 자동 마이그레이션합니다. 아래는 핵심 4개 테이블이며, v3에서 `channel_health`, `workspace_collections`, `workspace_bookmarks`, `watch_rules`, `watch_notifications`, `ai_provider_config`가 추가되었습니다.
 
 ### 6.1 `policy_documents` (정책 문서)
 | 필드명 | 타입 | 기본값 / 제약 | 설명 |
