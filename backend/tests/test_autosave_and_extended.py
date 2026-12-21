@@ -1,3 +1,4 @@
+import unittest
 import asyncio
 import os
 import sys
@@ -102,3 +103,22 @@ def test_autosave_config_and_stats_endpoints():
         docs_res = client.get("/api/documents?doc_type=press&limit=5")
         assert docs_res.status_code == 200
         assert isinstance(docs_res.json(), list)
+
+
+class AutosaveAndExtendedTests(unittest.TestCase):
+    """CI는 `python -m unittest discover`를 사용하므로 위 pytest 스타일 함수를 TestCase로 연결합니다."""
+
+    def test_sqlite_wal_mode_enabled(self):
+        test_sqlite_wal_mode_enabled()
+
+    def test_normalize_url_strips_tracking_params(self):
+        test_normalize_url_strips_tracking_params()
+
+    def test_extended_scrapers_cover_all_four_new_groups(self):
+        test_extended_scrapers_cover_all_four_new_groups()
+
+    def test_event_bus_publishes_to_subscriber(self):
+        test_event_bus_publishes_to_subscriber()
+
+    def test_autosave_config_and_stats_endpoints(self):
+        test_autosave_config_and_stats_endpoints()

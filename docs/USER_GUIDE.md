@@ -3,7 +3,7 @@
 K-EPASS(교육정책 분석평가 지원시스템)의 원클릭 설치부터 42개 채널 실시간 오토세이브 수집, 12대 분야 다차원 탐색, 60fps 키워드 지식 연결망 스튜디오, 공문서형 6대 챕터 동향 보고서 발간까지의 실무 사용 방법을 안내합니다.
 
 > **✨ API 키가 필요 없습니다 (Zero API Key)**  
-> K-EPASS v2.0은 외부 생성형 AI API 키 발급이나 과금 없이 로컬 규칙 분류·텍스트 마이닝 엔진만으로 설치 즉시 모든 기능을 100% 사용할 수 있습니다.
+> K-EPASS v3.0은 기본 설정(로컬 AI 비활성)에서 외부 생성형 AI API 키 발급이나 과금 없이 로컬 규칙 분류·텍스트 마이닝 엔진만으로 설치 즉시 모든 기능을 100% 사용할 수 있습니다.
 
 ---
 
@@ -97,4 +97,4 @@ python -m uvicorn main:app --host 127.0.0.1 --port 8000
 - `http://localhost:8000`은 `frontend/dist` 프로덕션 번들을 서빙합니다. `cd frontend && npm run build`로 다시 빌드하거나 개발 중에는 `npm run dev`(`http://127.0.0.1:5173`)를 사용하세요.
 
 ### Q5. DB를 초기 샘플 상태로 되돌리고 싶습니다.
-- 새 빈 DB로 시작하려면 `education_policy.db`(및 `-wal`/`-shm` 파일)를 백업·삭제한 뒤 서버를 재시작하면 `init_db()`가 빈 4개 테이블을 생성합니다. 저장소의 초기 샘플 DB로 복원하려면 `git checkout -- education_policy.db`를 실행하세요.
+- 새 빈 DB로 시작하려면 `education_policy.db`(및 `-wal`/`-shm` 파일)를 백업·삭제한 뒤 서버를 재시작하면 `init_db()`가 빈 10개 핵심 테이블과 FTS5 색인을 생성합니다. 저장소의 초기 샘플 DB로 복원하려면 `git checkout -- education_policy.db`를 실행하세요.

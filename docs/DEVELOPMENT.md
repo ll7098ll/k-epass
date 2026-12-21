@@ -31,7 +31,7 @@ cd backend
 python -m uvicorn main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
-- 서버 기동 시 `database.py`의 `init_db()`가 루트 `education_policy.db`에 SQLite WAL 모드를 적용하고 4개 테이블과 누락 컬럼·인덱스를 자동 마이그레이션합니다.
+- 서버 기동 시 `database.py`의 `init_db()`가 루트 `education_policy.db`에 SQLite WAL 모드를 적용하고 10개 핵심 테이블·FTS5(`policy_documents_fts`) 전문 검색 가상 테이블과 누락 컬럼·인덱스를 자동 마이그레이션합니다.
 - `APScheduler` 자동수집을 개발/테스트 중 일시 비활성화하려면 환경변수 `KEPASS_DISABLE_SCHEDULER=1`을 설정합니다.
 - Swagger UI(`http://localhost:8000/docs`)에서 모든 REST 엔드포인트를 대화형으로 호출할 수 있습니다.
 
