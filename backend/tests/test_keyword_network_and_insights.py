@@ -196,6 +196,83 @@ class KeywordEngineTest(unittest.TestCase):
                 self.assertIn("bridge_score", n)
                 self.assertIn("is_bridge", n)
 
+    def test_future_dated_document_does_not_corrupt_burst_or_timeline(self):
+        from database import clamp_published_at
+        from parsers.attachment_parser import parse_korean_date
+
+        now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+        future_dt = now + datetime.timedelta(days=60)
+        future_str = future_dt.strftime("%Y.%m.%d")
+        past_str = (now - datetime.timedelta(days=2)).strftime("%Y.%m.%d")
+
+        # parse_korean_date skips future effective dates by default and picks past registration dates
+        self.assertIsNone(parse_korean_date(f"시행예정일: {future_str}"))
+        self.assertEqual(
+            parse_korean_date(f"시행예정일: {future_str} / 등록일: {past_str}"),
+            datetime.datetime.strptime(past_str, "%Y.%m.%d"),
+        )
+        self.assertIsNotNone(parse_korean_date(f"시행예정일: {future_str}", allow_future=True))
+
+        # clamp_published_at clamps future timestamps back to fallback/now
+        fallback_dt = now - datetime.timedelta(hours=3)
+        self.assertEqual(clamp_published_at(future_dt, fallback=fallback_dt), fallback_dt)
+
+        # analyze_keyword_landscape must keep burst_keywords and recent counts intact despite a future outlier
+        docs = [
+            SimpleNamespace(
+                id=100 + i,
+                title=f"AI 디지털교과서 수업혁신 교원연수 추진 {i}",
+                translated_title=None,
+                content="AI 디지털교과서 활용 수업혁신",
+                keywords="AI, AI 디지털교과서, 수업혁신",
+                source_name="교육부",
+                region="전국/중앙",
+                category="AI/디지털 교육",
+                doc_type="press",
+                impact_level="HIGH",
+                lang="ko",
+                published_at=now - datetime.timedelta(days=1),
+                url=f"https://ex.kr/recent-{i}",
+            )
+            for i in range(3)
+        ]
+        docs.append(
+            SimpleNamespace(
+                id=999,
+                title="경기도교육청 미래 발령 예고",
+                translated_title=None,
+                content="발령 예정 안내",
+                keywords="교육자치, 학부모",
+                source_name="경기도교육청",
+                region="경기",
+                category="초중등교육",
+                doc_type="press",
+                impact_level="MEDIUM",
+                lang="ko",
+                published_at=future_dt,
+                url="https://ex.kr/future",
+            )
+        )
+        res = analyze_keyword_landscape(docs, top_n=20, min_edge=1)
+        self.assertGreater(len(res["burst_keywords"]), 0)
+        future_iso = future_dt.strftime("%Y-%m-%d")
+        self.assertFalse(any(pt["date"] == future_iso for pt in res["timeline"]))
+        ai_node = next(n for n in res["network"]["nodes"] if n["id"] == "AI")
+        self.assertEqual(ai_node["recent_7d"], 3)
+
+    def test_analytics_insights_supports_impact_level_and_search_filters(self):
+        with TestClient(app) as client:
+            res_high = client.get("/api/analytics/insights?impact_level=HIGH&top_n=30&min_edge=1")
+            self.assertEqual(res_high.status_code, 200)
+            high_data = res_high.json()
+            self.assertEqual(high_data["total_docs"], high_data["high_impact_count"])
+
+            res_search = client.get("/api/analytics/insights?search=AI&top_n=30&min_edge=1")
+            self.assertEqual(res_search.status_code, 200)
+            search_data = res_search.json()
+            self.assertGreater(search_data["total_docs"], 0)
+            self.assertGreater(len(search_data["wordcloud"]), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

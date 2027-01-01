@@ -30,7 +30,11 @@ os.environ.setdefault("KEPASS_DISABLE_SCHEDULER", "1")
 from sqlalchemy import desc, func  # noqa: E402
 
 from agents.classifier_agent import CATEGORIES, SCHOOL_LEVELS  # noqa: E402
-from agents.keyword_engine import analyze_keyword_landscape  # noqa: E402
+from agents.keyword_engine import (  # noqa: E402
+    _sanitize_stored_keywords,
+    analyze_keyword_landscape,
+    extract_policy_keywords,
+)
 from agents.report_agent import ReportAgent  # noqa: E402
 from database import (  # noqa: E402
     ALL_SOURCE_GROUPS,
@@ -171,15 +175,26 @@ def export_static_snapshot(
 
     db = SessionLocal()
     try:
-        docs = db.query(PolicyDocument).order_by(desc(PolicyDocument.published_at)).limit(1000).all()
+        docs = db.query(PolicyDocument).order_by(desc(PolicyDocument.published_at)).limit(5000).all()
         group_counts: dict[str, int] = {}
         for d in docs:
             if d.story_group_id:
                 group_counts[d.story_group_id] = group_counts.get(d.story_group_id, 0) + 1
-        serialized_docs = [
-            _serialize_doc(doc, story_peer_count=max(0, group_counts.get(doc.story_group_id or "", 1) - 1))
-            for doc in docs
-        ]
+        serialized_docs = []
+        for doc in docs:
+            item = _serialize_doc(doc, story_peer_count=max(0, group_counts.get(doc.story_group_id or "", 1) - 1))
+            sanitized_kws = _sanitize_stored_keywords(doc.keywords or "")
+            if not sanitized_kws:
+                sanitized_kws = extract_policy_keywords(
+                    doc.title or "",
+                    content=doc.content or "",
+                    category=doc.category or "",
+                    lang=doc.lang or "ko",
+                    max_keywords=6,
+                )
+            if sanitized_kws:
+                item["keywords"] = ", ".join(sanitized_kws)
+            serialized_docs.append(item)
 
         total_docs = db.query(func.count(PolicyDocument.id)).scalar() or 0
         korean_docs = db.query(func.count(PolicyDocument.id)).filter(PolicyDocument.lang == "ko").scalar() or 0

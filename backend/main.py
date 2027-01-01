@@ -34,6 +34,7 @@ from database import (
     AiProviderConfig,
     ALL_SOURCE_GROUPS,
     utc_now,
+    clamp_published_at,
     normalize_source_name,
     parse_search_query,
     search_fts5_ranked,
@@ -497,9 +498,7 @@ def run_collection_pipeline(
                 if dup_title:
                     continue
 
-                pub_at = item.get("published_at") or utc_now()
-                if getattr(pub_at, "tzinfo", None) is not None:
-                    pub_at = pub_at.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+                pub_at = clamp_published_at(item.get("published_at"))
 
                 # 1-b. 첨부 공문서(.hwpx / .pdf) 텍스트 안전 추출 (mock 모드는 네트워크 호출 생략)
                 att_url = item.get("attachment_url")
@@ -1189,6 +1188,7 @@ def get_analytics_insights(
     region: Optional[str] = None,
     school_level: Optional[str] = None,
     doc_type: Optional[str] = None,
+    impact_level: Optional[str] = None,
     days_ago: Optional[int] = None,
     search: Optional[str] = None,
     top_n: int = Query(45, ge=10, le=200),
@@ -1206,10 +1206,11 @@ def get_analytics_insights(
         region=region,
         school_level=school_level,
         doc_type=doc_type,
+        impact_level=impact_level,
         days_ago=days_ago,
         search=search,
     )
-    docs = query.order_by(desc(PolicyDocument.published_at)).limit(1000).all()
+    docs = query.order_by(desc(PolicyDocument.published_at)).limit(5000).all()
     return analyze_keyword_landscape(docs, top_n=top_n, min_edge=min_edge, include_docs=include_docs)
 
 
@@ -1301,6 +1302,10 @@ def enrich_existing_attachments(
                 doc.budget_text = analysis["budget_text"]
             if analysis.get("deadline_date"):
                 doc.deadline_date = analysis["deadline_date"]
+            if analysis.get("keywords"):
+                doc.keywords = analysis["keywords"]
+            if analysis.get("secondary_categories"):
+                doc.secondary_categories = analysis["secondary_categories"]
             if doc.school_level in (None, "", "전체") and analysis.get("school_level") != "전체":
                 doc.school_level = analysis["school_level"]
             parsed_cnt += 1

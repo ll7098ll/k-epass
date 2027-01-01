@@ -396,6 +396,7 @@ export default function App() {
       if (selectedDocType !== '전체') params.append('doc_type', selectedDocType);
       if (selectedRegion !== '전체') params.append('region', selectedRegion);
       if (selectedSchoolLevel !== '전체') params.append('school_level', selectedSchoolLevel);
+      if (selectedImpactLevel !== '전체') params.append('impact_level', selectedImpactLevel);
       if (selectedDaysAgo) params.append('days_ago', String(selectedDaysAgo));
       if (debouncedSearchQuery.trim()) params.append('search', debouncedSearchQuery.trim());
       params.append('top_n', String(graphTopN));
@@ -407,10 +408,13 @@ export default function App() {
       });
       if (res.ok) {
         setTrends(await res.json());
+      } else {
+        showStatus('키워드·연결망 분석 데이터를 불러오지 못했습니다.', 'error');
       }
     } catch (err) {
       if (err?.name === 'AbortError') return;
       console.error('동향 조회 실패', err);
+      showStatus('키워드·연결망 분석 조회 중 오류가 발생했습니다.', 'error');
     } finally {
       if (trendsAbortRef.current === controller) setLoadingTrends(false);
     }
@@ -419,11 +423,13 @@ export default function App() {
     selectedDocType,
     selectedRegion,
     selectedSchoolLevel,
+    selectedImpactLevel,
     selectedDaysAgo,
     debouncedSearchQuery,
     graphMinEdge,
     graphTopN,
     includeGraphDocs,
+    showStatus,
   ]);
 
   const fetchReports = useCallback(async () => {
@@ -640,6 +646,24 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [fetchTrends]);
 
+  const sseCallbacksRef = useRef({
+    fetchStats,
+    fetchDocuments,
+    fetchTrends,
+    fetchCollectConfig,
+    showStatus,
+  });
+
+  useEffect(() => {
+    sseCallbacksRef.current = {
+      fetchStats,
+      fetchDocuments,
+      fetchTrends,
+      fetchCollectConfig,
+      showStatus,
+    };
+  }, [fetchStats, fetchDocuments, fetchTrends, fetchCollectConfig, showStatus]);
+
   // 백그라운드 수집 실시간 SSE 반영 (정적 GitHub Pages 모드에서는 비활성화)
   useEffect(() => {
     if (IS_STATIC_MODE || typeof EventSource === 'undefined') return undefined;
@@ -689,15 +713,16 @@ export default function App() {
     es.addEventListener('collection_finished', (evt) => {
       try {
         const data = JSON.parse(evt.data);
+        const cbs = sseCallbacksRef.current;
         setIsCollecting(false);
-        fetchStats();
-        fetchDocuments();
-        fetchTrends();
-        fetchCollectConfig();
+        cbs.fetchStats();
+        cbs.fetchDocuments();
+        cbs.fetchTrends();
+        cbs.fetchCollectConfig();
         if (data.added_count > 0) {
-          showStatus(`수집 완료 — 새 자료 ${data.added_count}건을 반영했습니다.`, 'success');
+          cbs.showStatus(`수집 완료 — 새 자료 ${data.added_count}건을 반영했습니다.`, 'success');
         } else {
-          showStatus('수집 완료 — 신규 변동 자료가 없습니다.', 'info');
+          cbs.showStatus('수집 완료 — 신규 변동 자료가 없습니다.', 'info');
         }
       } catch {}
     });
@@ -715,7 +740,7 @@ export default function App() {
         setUnreadAlertCount((c) => c + 1);
         const ruleName = data.rule_name || '관심 정책 알림';
         const docTitle = data.title || '새 정책 자료';
-        showStatus(`[${ruleName}] ${docTitle}`, 'info');
+        sseCallbacksRef.current.showStatus(`[${ruleName}] ${docTitle}`, 'info');
         if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
           try {
             new Notification(`K-EPASS · ${ruleName}`, { body: docTitle });
@@ -728,7 +753,7 @@ export default function App() {
       sseConnectedRef.current = false;
       es.close();
     };
-  }, [fetchStats, fetchDocuments, fetchTrends, fetchCollectConfig, showStatus]);
+  }, []);
 
   const triggerCollection = async () => {
     if (IS_STATIC_MODE) {
@@ -783,7 +808,7 @@ export default function App() {
       const res = await apiFetch('/api/attachments/enrich?limit=20', { method: 'POST' });
       if (!res.ok) throw new Error('enrich failed');
       const data = await res.json();
-      await Promise.all([fetchStats(), fetchDocuments()]);
+      await Promise.all([fetchStats(), fetchDocuments(), fetchTrends()]);
       showStatus(
         `첨부 파싱 완료 — 탐색 ${data.scanned}건 중 ${data.parsed}건 본문 추출`,
         data.parsed > 0 ? 'success' : 'info'
@@ -793,7 +818,7 @@ export default function App() {
       showStatus('첨부 공문서 파싱 중 오류가 발생했습니다.', 'error');
       return null;
     }
-  }, [fetchStats, fetchDocuments, showStatus]);
+  }, [fetchStats, fetchDocuments, fetchTrends, showStatus]);
 
   const triggerGenerateReport = async (
     themeName = '전체 종합',
@@ -991,12 +1016,18 @@ export default function App() {
                     trends={trends}
                     theme={theme}
                     loading={loadingTrends}
+                    searchQuery={searchQuery}
+                    setSearchQuery={setSearchQuery}
                     selectedCategory={selectedCategory}
                     setSelectedCategory={setSelectedCategory}
                     selectedDocType={selectedDocType}
                     setSelectedDocType={setSelectedDocType}
                     selectedRegion={selectedRegion}
                     setSelectedRegion={setSelectedRegion}
+                    selectedSchoolLevel={selectedSchoolLevel}
+                    setSelectedSchoolLevel={setSelectedSchoolLevel}
+                    selectedImpactLevel={selectedImpactLevel}
+                    setSelectedImpactLevel={setSelectedImpactLevel}
                     selectedDaysAgo={selectedDaysAgo}
                     setSelectedDaysAgo={setSelectedDaysAgo}
                     minEdge={graphMinEdge}

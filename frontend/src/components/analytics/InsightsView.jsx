@@ -17,6 +17,8 @@ import {
   Flame,
   GitBranch,
   Calendar,
+  Search,
+  RefreshCw,
 } from 'lucide-react';
 import KeywordWordCloud from './KeywordWordCloud';
 import KeywordNetworkGraph from './KeywordNetworkGraph';
@@ -29,6 +31,7 @@ import {
   POLICY_CATEGORY_OPTIONS,
   DOC_TYPE_OPTIONS,
   POLICY_REGIONS,
+  SCHOOL_LEVEL_OPTIONS,
   getCategoryLabel,
   getCategoryColorVar,
 } from '../../constants/categories';
@@ -52,12 +55,18 @@ export default function InsightsView({
   trends,
   theme = 'light',
   loading = false,
+  searchQuery = '',
+  setSearchQuery,
   selectedCategory,
   setSelectedCategory,
   selectedDocType,
   setSelectedDocType,
   selectedRegion,
   setSelectedRegion,
+  selectedSchoolLevel = '전체',
+  setSelectedSchoolLevel,
+  selectedImpactLevel = '전체',
+  setSelectedImpactLevel,
   selectedDaysAgo,
   setSelectedDaysAgo,
   minEdge = 1,
@@ -76,17 +85,33 @@ export default function InsightsView({
   const [studioTab, setStudioTab] = useState('overview'); // 'overview' | 'regions' | 'global' | 'lifecycle' | 'calendar'
   const [vizMode, setVizMode] = useState('wordcloud'); // 'wordcloud' | 'graph'
   const [selectedKeyword, setSelectedKeyword] = useState(null);
-  const [selectedEdge, setSelectedEdge] = useState(null);
+  const [selectedEdgeId, setSelectedEdgeId] = useState(null);
   const [showAllCategories, setShowAllCategories] = useState(false);
   const [hoveredBarIdx, setHoveredBarIdx] = useState(null);
 
+  const scopeKey = `${searchQuery.trim()}|${selectedCategory}|${selectedDocType}|${selectedRegion}|${selectedSchoolLevel}|${selectedImpactLevel}|${selectedDaysAgo ?? ''}`;
+  const [prevScopeKey, setPrevScopeKey] = useState(scopeKey);
+  if (scopeKey !== prevScopeKey) {
+    setPrevScopeKey(scopeKey);
+    setSelectedKeyword(null);
+    setSelectedEdgeId(null);
+  }
+
   const nodes = useMemo(() => trends?.network?.nodes || [], [trends]);
+  const edges = useMemo(() => trends?.network?.edges || [], [trends]);
   const wordcloud = useMemo(() => trends?.wordcloud || [], [trends]);
 
   const selectedNodeObj = useMemo(
     () => (selectedKeyword ? nodes.find((n) => n.id === selectedKeyword) || null : null),
     [selectedKeyword, nodes]
   );
+
+  const selectedEdgeObj = useMemo(
+    () => (selectedEdgeId ? edges.find((e) => e.id === selectedEdgeId) || null : null),
+    [selectedEdgeId, edges]
+  );
+
+  const activeSelectedKeyword = selectedNodeObj ? selectedNodeObj.id : null;
 
   const topKeywords = useMemo(
     () => [...nodes].sort((a, b) => b.count - a.count).slice(0, 10),
@@ -108,24 +133,28 @@ export default function InsightsView({
   );
 
   const handleSelectKeyword = (kw) => {
-    setSelectedEdge(null);
+    setSelectedEdgeId(null);
     setSelectedKeyword((prev) => (prev === kw ? null : kw));
   };
 
   const handleSelectEdge = (edge) => {
     setSelectedKeyword(null);
-    setSelectedEdge((prev) => (prev && prev.id === edge.id ? null : edge));
+    const nextId = edge?.id || null;
+    setSelectedEdgeId((prev) => (prev && prev === nextId ? null : nextId));
   };
 
   const handleClearSelection = () => {
     setSelectedKeyword(null);
-    setSelectedEdge(null);
+    setSelectedEdgeId(null);
   };
 
   const hasScopeFilter =
+    Boolean(searchQuery.trim()) ||
     selectedCategory !== '전체' ||
     selectedDocType !== '전체' ||
     selectedRegion !== '전체' ||
+    selectedSchoolLevel !== '전체' ||
+    selectedImpactLevel !== '전체' ||
     Boolean(selectedDaysAgo);
 
   const categories = trends?.category_distribution || [];
@@ -140,21 +169,21 @@ export default function InsightsView({
   const koreanPct = totalDocs > 0 ? Math.round((koreanCount / totalDocs) * 100) : 0;
   const highImpactPct = totalDocs > 0 ? Math.round((highImpactCount / totalDocs) * 100) : 0;
 
-  const sidePanelContent = selectedEdge ? (
+  const sidePanelContent = selectedEdgeObj ? (
     <>
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="text-[11.5px] font-medium text-[var(--text-muted)] tabular-nums">
-            함께 나온 문서 {selectedEdge.weight}건
+            함께 나온 문서 {selectedEdgeObj.weight}건
           </div>
           <h3 className="mt-0.5 text-[15px] font-bold text-[var(--text-primary)] leading-snug">
-            {selectedEdge.sourceId || selectedEdge.source} — {selectedEdge.targetId || selectedEdge.target}
+            {selectedEdgeObj.sourceId || selectedEdgeObj.source} — {selectedEdgeObj.targetId || selectedEdgeObj.target}
           </h3>
         </div>
         <Button
           variant="ghost"
           size="iconXs"
-          onClick={() => setSelectedEdge(null)}
+          onClick={() => setSelectedEdgeId(null)}
           aria-label="선택 해제"
         >
           <X size={15} />
@@ -162,7 +191,7 @@ export default function InsightsView({
       </div>
 
       <div className="flex flex-col gap-2">
-        {(selectedEdge.sample_docs || []).map((d) => (
+        {(selectedEdgeObj.sample_docs || []).map((d) => (
           <button
             key={d.id}
             type="button"
@@ -255,15 +284,28 @@ export default function InsightsView({
         ))}
       </div>
 
-      <Button
-        variant="primary"
-        size="sm"
-        className="mt-auto w-full"
-        onClick={() => onFilterFeedByKeyword && onFilterFeedByKeyword(selectedNodeObj.label)}
-      >
-        <span>목록에서 '{selectedNodeObj.label}' 보기</span>
-        <ArrowRight size={13} />
-      </Button>
+      <div className="mt-auto flex flex-col gap-1.5">
+        {setSearchQuery && searchQuery.trim() !== selectedNodeObj.label && (
+          <Button
+            variant="secondary"
+            size="sm"
+            className="w-full"
+            onClick={() => setSearchQuery(selectedNodeObj.label)}
+          >
+            <Search size={12.5} />
+            <span>'{selectedNodeObj.label}' 기준 클라우드·연결망 보기</span>
+          </Button>
+        )}
+        <Button
+          variant="primary"
+          size="sm"
+          className="w-full"
+          onClick={() => onFilterFeedByKeyword && onFilterFeedByKeyword(selectedNodeObj.label)}
+        >
+          <span>목록에서 '{selectedNodeObj.label}' 보기</span>
+          <ArrowRight size={13} />
+        </Button>
+      </div>
     </>
   ) : (
     <>
@@ -402,6 +444,69 @@ export default function InsightsView({
             icon={MapPin}
           />
 
+          {setSearchQuery && (
+            <div
+              className={cn(
+                'inline-flex h-8.5 items-center gap-1.5 rounded-[9px] border bg-[var(--bg-surface)] px-2.5 shadow-[var(--shadow-xs)] transition-colors',
+                searchQuery.trim()
+                  ? 'border-[var(--accent)] ring-2 ring-[var(--accent-ring)]'
+                  : 'border-[var(--border-default)] focus-within:border-[var(--accent)] focus-within:ring-2 focus-within:ring-[var(--accent-ring)]'
+              )}
+            >
+              <Search size={13} className="shrink-0 text-[var(--text-muted)]" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    setSearchQuery('');
+                    e.currentTarget.blur();
+                  } else if (e.key === 'Enter' && (e.nativeEvent?.isComposing || e.keyCode === 229)) {
+                    return;
+                  }
+                }}
+                placeholder="키워드별 분석 (예: 수능, AI)"
+                aria-label="키워드별 워드클라우드·연결망 필터"
+                className="w-[155px] sm:w-[175px] bg-transparent text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="키워드 필터 지우기"
+                  className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                >
+                  <X size={12} />
+                </button>
+              )}
+            </div>
+          )}
+
+          {selectedSchoolLevel !== '전체' && setSelectedSchoolLevel && (
+            <button
+              type="button"
+              onClick={() => setSelectedSchoolLevel('전체')}
+              className="inline-flex h-8 items-center gap-1 rounded-[8px] border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2 text-[11.5px] font-semibold text-[var(--accent)]"
+            >
+              <span>
+                학교급: {SCHOOL_LEVEL_OPTIONS.find((s) => s.value === selectedSchoolLevel)?.label || selectedSchoolLevel}
+              </span>
+              <X size={11} />
+            </button>
+          )}
+
+          {selectedImpactLevel !== '전체' && setSelectedImpactLevel && (
+            <button
+              type="button"
+              onClick={() => setSelectedImpactLevel('전체')}
+              className="inline-flex h-8 items-center gap-1 rounded-[8px] border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2 text-[11.5px] font-semibold text-[var(--accent)]"
+            >
+              <span>{selectedImpactLevel === 'HIGH' ? '주요 정책만 (HIGH)' : `영향도: ${selectedImpactLevel}`}</span>
+              <X size={11} />
+            </button>
+          )}
+
           {hasScopeFilter && (
             <Button variant="ghost" size="sm" className="h-8.5" onClick={onResetFilters}>
               <RotateCcw size={12.5} />
@@ -409,6 +514,13 @@ export default function InsightsView({
             </Button>
           )}
         </div>
+
+        {loading && trends && studioTab === 'overview' && (
+          <span className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-[var(--accent)]">
+            <RefreshCw size={12} className="animate-spin" />
+            <span>분석 갱신 중...</span>
+          </span>
+        )}
       </div>
 
       {studioTab !== 'overview' ? (
@@ -632,8 +744,17 @@ export default function InsightsView({
                   {vizMode === 'wordcloud' ? '주요 정책 키워드 클라우드' : '연관 주제 지식 연결망'}
                 </h2>
                 <Badge variant="neutral" size="xs" className="tabular-nums">
-                  {vizMode === 'wordcloud' ? `${wordcloud.length}개` : `${nodes.length} 노드`}
+                  {vizMode === 'wordcloud'
+                    ? wordcloud.length > 42
+                      ? `상위 42 / ${wordcloud.length}개`
+                      : `${wordcloud.length}개`
+                    : `${nodes.length} 노드`}
                 </Badge>
+                {searchQuery.trim() && (
+                  <Badge variant="accent" size="xs">
+                    #{searchQuery.trim()}
+                  </Badge>
+                )}
               </div>
 
               <div
@@ -669,20 +790,25 @@ export default function InsightsView({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_308px] items-stretch">
+            <div
+              className={cn(
+                'grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_308px] items-stretch transition-opacity duration-150',
+                loading && trends && 'opacity-70'
+              )}
+            >
               <div className="min-w-0">
                 {vizMode === 'wordcloud' ? (
                   <KeywordWordCloud
                     words={wordcloud}
-                    selectedKeyword={selectedKeyword}
+                    selectedKeyword={activeSelectedKeyword}
                     onSelectKeyword={handleSelectKeyword}
                   />
                 ) : (
                   <KeywordNetworkGraph
                     network={trends?.network}
                     theme={theme}
-                    selectedKeyword={selectedKeyword}
-                    selectedEdge={selectedEdge}
+                    selectedKeyword={activeSelectedKeyword}
+                    selectedEdge={selectedEdgeObj}
                     minEdge={minEdge}
                     onChangeMinEdge={setMinEdge}
                     topN={graphTopN}

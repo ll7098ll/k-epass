@@ -161,11 +161,11 @@ export default function GraphSettingsPanel({
             <ToggleRow
               label="정책 문서 노드 함께 보기"
               hint={
-                settings.showDocNodes && docCount > 0
+                includeDocs && docCount > 0
                   ? `교량 문서 ${docCount}건 연결 중`
                   : '노트+태그 하이브리드 모드'
               }
-              checked={Boolean(includeDocs && settings.showDocNodes)}
+              checked={Boolean(includeDocs)}
               onChange={(val) => {
                 onChangeSetting('showDocNodes', val);
                 if (onToggleIncludeDocs) onToggleIncludeDocs(val);

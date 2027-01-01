@@ -11,6 +11,29 @@ def utc_now() -> datetime.datetime:
     return datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
 
 
+def clamp_published_at(
+    dt: datetime.datetime | None,
+    fallback: datetime.datetime | None = None,
+) -> datetime.datetime:
+    """시행예정일 등이 published_at으로 오인 저장되는 미래 타임스탬프를 현재 시각 기준으로 안전 보정합니다."""
+    now = utc_now()
+    max_valid = now + datetime.timedelta(days=1)
+    if dt is None:
+        return fallback if (fallback is not None and fallback <= max_valid) else now
+    naive = dt.astimezone(datetime.timezone.utc).replace(tzinfo=None) if getattr(dt, "tzinfo", None) else dt
+    if naive > max_valid:
+        if fallback is not None:
+            fb_naive = (
+                fallback.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+                if getattr(fallback, "tzinfo", None)
+                else fallback
+            )
+            if fb_naive <= max_valid:
+                return fb_naive
+        return now
+    return naive
+
+
 if getattr(sys, "frozen", False):
     # 실행파일(.exe)로 패키징된 경우: DB를 exe 옆에 저장해 데이터가 유지되도록 함
     BASE_DIR = os.path.dirname(os.path.abspath(sys.executable))
@@ -500,6 +523,22 @@ def init_db():
                 text("UPDATE policy_documents SET source_name = :new_n WHERE source_name = :old_n;"),
                 {"new_n": new_name, "old_n": old_name},
             )
+
+        # 미래 시행일/발령일 등이 published_at으로 오인 저장된 레코드 자동 보정 (기간 필터·급상승 왜곡 방지)
+        now_dt = utc_now()
+        future_cutoff_str = (now_dt + datetime.timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S.%f")
+        now_dt_str = now_dt.strftime("%Y-%m-%d %H:%M:%S.%f")
+        conn.execute(
+            text("""
+                UPDATE policy_documents
+                SET published_at = CASE
+                    WHEN created_at IS NOT NULL AND created_at <= :cutoff THEN created_at
+                    ELSE :now_dt
+                END
+                WHERE published_at > :cutoff;
+            """),
+            {"cutoff": future_cutoff_str, "now_dt": now_dt_str},
+        )
 
         # 필터/정렬 성능용 인덱스 보장 (기존 DB에도 자동 적용)
         index_ddls = [

@@ -101,6 +101,19 @@ export default function KeywordNetworkGraph({
 
   const rafWakeRef = useRef(() => {});
 
+  // 필터/검색으로 network 데이터셋이 교체되면 이전 로컬 모드·타임랩스·툴팁 상태를 즉시 초기화
+  const [prevNetwork, setPrevNetwork] = useState(network);
+  if (network !== prevNetwork) {
+    setPrevNetwork(network);
+    setLocalMode(false);
+    setLocalCenterId(null);
+    setTimelapseOpen(false);
+    setTimelapsePlaying(false);
+    setTimelapseIndex(0);
+    setTooltip(null);
+  }
+
+  const hasNodes = (network?.nodes?.length || 0) > 0;
   const effectiveLocalCenterId = localCenterId || selectedKeyword;
   const effectiveLocalMode = localMode && Boolean(effectiveLocalCenterId);
 
@@ -160,6 +173,13 @@ export default function KeywordNetworkGraph({
     ]
   );
 
+  const networkSignature = useMemo(() => {
+    const nodeIds = (network?.nodes || []).map((n) => n.id).join(',');
+    const edgeCount = network?.edges?.length || 0;
+    const docCount = effectiveShowDocNodes ? network?.doc_nodes?.length || 0 : 0;
+    return `${nodeIds}#e${edgeCount}#d${docCount}`;
+  }, [network, effectiveShowDocNodes]);
+
   const searchMatches = useMemo(() => {
     const q = searchText.trim().toLowerCase();
     if (!q) return new Set();
@@ -199,9 +219,24 @@ export default function KeywordNetworkGraph({
   const prevTopologyKeyRef = useRef('');
   useEffect(() => {
     const sim = simRef.current;
-    const topoKey = `${activeCluster ?? 'all'}|${localMode ? `${localCenterId}:${localDepth}` : 'global'}|${network?.nodes?.length || 0}`;
+    if (!hasNodes) {
+      prevTopologyKeyRef.current = '';
+      sim.setGraph([], [], { resetPositions: true });
+      rendererRef.current.resetVisuals();
+      interactionRef.current.hoveredNodeId = null;
+      interactionRef.current.hoveredEdgeId = null;
+      return;
+    }
+
+    const topoKey = `${activeCluster ?? 'all'}|${effectiveLocalMode ? `${effectiveLocalCenterId}:${localDepth}` : 'global'}|${networkSignature}`;
     const isMajorSwitch = prevTopologyKeyRef.current !== topoKey && !timelapseOpen;
     prevTopologyKeyRef.current = topoKey;
+
+    if (isMajorSwitch) {
+      rendererRef.current.resetVisuals();
+      interactionRef.current.hoveredNodeId = null;
+      interactionRef.current.hoveredEdgeId = null;
+    }
 
     sim.setGraph(graphModel.nodes, graphModel.edges, { resetPositions: isMajorSwitch });
 
@@ -216,7 +251,18 @@ export default function KeywordNetworkGraph({
       );
     }
     rafWakeRef.current();
-  }, [graphModel, activeCluster, localMode, localCenterId, localDepth, network, timelapseOpen, compact, isFullscreen]);
+  }, [
+    hasNodes,
+    graphModel,
+    activeCluster,
+    effectiveLocalMode,
+    effectiveLocalCenterId,
+    localDepth,
+    networkSignature,
+    timelapseOpen,
+    compact,
+    isFullscreen,
+  ]);
 
   useEffect(() => {
     simRef.current.updateForces(
@@ -284,6 +330,7 @@ export default function KeywordNetworkGraph({
   }, [isFullscreen, settingsOpen]);
 
   useEffect(() => {
+    if (!hasNodes) return undefined;
     const container = containerRef.current;
     const canvas = canvasRef.current;
     if (!container || !canvas) return undefined;
@@ -397,6 +444,16 @@ export default function KeywordNetworkGraph({
 
     rafWakeRef.current = wake;
     resizeCanvas();
+    if (simRef.current.nodes.length > 0) {
+      cameraRef.current.fitToNodes(
+        simRef.current.nodes,
+        sizeRef.current.width,
+        sizeRef.current.height,
+        66,
+        true
+      );
+      wake();
+    }
 
     const ro = new ResizeObserver(resizeCanvas);
     ro.observe(container);
@@ -417,10 +474,11 @@ export default function KeywordNetworkGraph({
 
     return () => {
       if (rafId !== null) window.cancelAnimationFrame(rafId);
+      rafWakeRef.current = () => {};
       ro.disconnect();
       canvas.removeEventListener('wheel', onWheel);
     };
-  }, []);
+  }, [hasNodes]);
 
   const getCanvasPoint = (e) => {
     const rect = canvasRef.current.getBoundingClientRect();
@@ -705,15 +763,19 @@ export default function KeywordNetworkGraph({
   }, []);
 
   const handleSearchKeyDown = (e) => {
-    if (e.key === 'Enter' && searchMatches.size > 0) {
-      const firstId = Array.from(searchMatches)[0];
-      const node = simRef.current.nodeById.get(firstId);
-      if (node) {
-        cameraRef.current.flyTo(node.x, node.y, 1.55);
-        if (node.nodeType === 'keyword' && onSelectKeyword) {
-          onSelectKeyword(node.id);
+    if (e.key === 'Enter') {
+      if (e.nativeEvent?.isComposing || e.keyCode === 229) return;
+      if (searchMatches.size > 0) {
+        e.preventDefault();
+        const firstId = Array.from(searchMatches)[0];
+        const node = simRef.current.nodeById.get(firstId);
+        if (node) {
+          cameraRef.current.flyTo(node.x, node.y, 1.55);
+          if (node.nodeType === 'keyword' && onSelectKeyword) {
+            onSelectKeyword(node.id);
+          }
+          rafWakeRef.current();
         }
-        rafWakeRef.current();
       }
     } else if (e.key === 'Escape') {
       setSearchText('');
@@ -750,8 +812,6 @@ export default function KeywordNetworkGraph({
     setTimelapsePlaying(false);
     setTimelapseOpen(false);
   };
-
-  const hasNodes = (network?.nodes?.length || 0) > 0;
 
   if (!hasNodes) {
     return (

@@ -58,19 +58,11 @@ export default function KeywordWordCloud({
     const cy = VIEW_H / 2;
     const placed = [];
 
-    list.forEach((item, idx) => {
-      const norm =
-        maxCount === minCount
-          ? 1
-          : Math.sqrt((item.count - minCount) / (maxCount - minCount));
-      const fontSize = Math.round(13 + norm * 25);
-      const fontWeight = norm > 0.6 ? 800 : norm > 0.3 ? 650 : 500;
+    const tryPlace = (item, idx, fontSize, fontWeight) => {
       const { w, h } = estimateWordBox(item.text, fontSize);
-
       const startAngle = (idx * 2.399963) % (Math.PI * 2);
-      let chosen = null;
 
-      for (let step = 0; step < 520; step += 1) {
+      for (let step = 0; step < 560; step += 1) {
         const t = step * 0.24;
         const r = step === 0 ? 0 : 4.2 * t;
         const angle = startAngle + t;
@@ -95,9 +87,27 @@ export default function KeywordWordCloud({
           }
         }
         if (!overlaps) {
-          chosen = { ...item, x, y, w, h, fontSize, fontWeight };
-          break;
+          return { ...item, x, y, w, h, fontSize, fontWeight };
         }
+      }
+      return null;
+    };
+
+    list.forEach((item, idx) => {
+      const norm =
+        maxCount === minCount
+          ? list.length > 20
+            ? 0.3
+            : list.length > 10
+              ? 0.44
+              : 0.58
+          : Math.sqrt((item.count - minCount) / (maxCount - minCount));
+      const fontSize = Math.round(13 + norm * 25);
+      const fontWeight = norm > 0.6 ? 800 : norm > 0.3 ? 650 : 500;
+
+      let chosen = tryPlace(item, idx, fontSize, fontWeight);
+      if (!chosen && fontSize > 13) {
+        chosen = tryPlace(item, idx, Math.max(12, Math.round(fontSize * 0.78)), fontWeight);
       }
 
       if (chosen) placed.push(chosen);
@@ -106,7 +116,12 @@ export default function KeywordWordCloud({
     return placed;
   }, [words]);
 
-  const activeFocusWord = hovered || selectedKeyword;
+  const effectiveHovered = useMemo(
+    () => (hovered && placedWords.some((w) => w.text === hovered) ? hovered : null),
+    [hovered, placedWords]
+  );
+
+  const activeFocusWord = effectiveHovered || selectedKeyword;
   const activeRelatedSet = useMemo(() => {
     if (!activeFocusWord) return null;
     const target = placedWords.find((w) => w.text === activeFocusWord);
@@ -117,8 +132,8 @@ export default function KeywordWordCloud({
   }, [activeFocusWord, placedWords]);
 
   const hoveredObj = useMemo(
-    () => (hovered ? placedWords.find((w) => w.text === hovered) : null),
-    [hovered, placedWords]
+    () => (effectiveHovered ? placedWords.find((w) => w.text === effectiveHovered) : null),
+    [effectiveHovered, placedWords]
   );
 
   if (!words || words.length === 0) {
@@ -133,7 +148,7 @@ export default function KeywordWordCloud({
     <div
       className="obsidian-dot-canvas relative flex min-h-[460px] sm:min-h-[500px] items-center justify-center overflow-hidden"
       onMouseMove={(e) => {
-        if (!hovered) return;
+        if (!effectiveHovered) return;
         const rect = e.currentTarget.getBoundingClientRect();
         setTooltipPos({
           x: Math.min(rect.width - 220, Math.max(12, e.clientX - rect.left + 14)),
@@ -150,7 +165,7 @@ export default function KeywordWordCloud({
       >
         {placedWords.map((w) => {
           const isSelected = selectedKeyword === w.text;
-          const isHovered = hovered === w.text;
+          const isHovered = effectiveHovered === w.text;
           const isHighlighted = !activeRelatedSet || activeRelatedSet.has(w.text);
           const color = TONE_COLORS[(w.cluster || 0) % TONE_COLORS.length];
 

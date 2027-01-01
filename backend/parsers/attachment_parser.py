@@ -355,17 +355,25 @@ _HTML_BODY_SELECTORS = (
 )
 
 
-def parse_korean_date(text: Optional[str]) -> Optional[datetime.datetime]:
+def parse_korean_date(
+    text: Optional[str],
+    *,
+    allow_future: bool = False,
+) -> Optional[datetime.datetime]:
     """'2026.12.15', '2026-12-15', '2026년 12월 15일' 등 한국어 날짜 문자열을 datetime으로 파싱."""
     if not text:
         return None
+    # KST(+9)와 UTC 시차 및 약간의 시계 오차를 고려해 기본 모드에서는 +1일 초과 미래 날짜를 제외
+    max_valid_dt = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None) + datetime.timedelta(days=1)
     for pat in _DATE_PATTERNS:
-        m = pat.search(text)
-        if m:
+        for m in pat.finditer(text):
             try:
                 year, month, day = int(m.group(1)), int(m.group(2)), int(m.group(3))
                 if 2018 <= year <= 2035 and 1 <= month <= 12 and 1 <= day <= 31:
-                    return datetime.datetime(year, month, day)
+                    parsed = datetime.datetime(year, month, day)
+                    if not allow_future and parsed > max_valid_dt:
+                        continue
+                    return parsed
             except ValueError:
                 continue
     return None

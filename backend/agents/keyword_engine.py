@@ -638,13 +638,28 @@ def analyze_keyword_landscape(
             "generated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         }
 
-    # 최신 문서 기준일(또는 현재 시각) 기준으로 Burst(급상승) 윈도우 계산
+    # 최신 문서 기준일(단, 미래 시행일 오파싱 문서는 제외하고 현재 시각 이하로 클램프) 기준으로 Burst(급상승) 윈도우 계산
+    now_naive = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+    max_valid_dt = now_naive + datetime.timedelta(days=1)
     doc_dts: list[datetime.datetime] = []
     for doc in docs:
         pdt = _doc_attr(doc, "published_at")
+        naive_dt = None
         if isinstance(pdt, datetime.datetime):
-            doc_dts.append(pdt.astimezone(datetime.timezone.utc).replace(tzinfo=None) if pdt.tzinfo else pdt)
-    anchor_dt = max(doc_dts) if doc_dts else datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+            naive_dt = pdt.astimezone(datetime.timezone.utc).replace(tzinfo=None) if pdt.tzinfo else pdt
+        elif isinstance(pdt, str) and len(pdt) >= 10:
+            try:
+                parsed_iso = datetime.datetime.fromisoformat(pdt.replace("Z", "+00:00"))
+                naive_dt = (
+                    parsed_iso.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+                    if parsed_iso.tzinfo
+                    else parsed_iso
+                )
+            except ValueError:
+                naive_dt = None
+        if naive_dt is not None and naive_dt <= max_valid_dt:
+            doc_dts.append(naive_dt)
+    anchor_dt = min(max(doc_dts), now_naive) if doc_dts else now_naive
     recent_14d_cutoff = anchor_dt - datetime.timedelta(days=14)
     recent_7d_cutoff = anchor_dt - datetime.timedelta(days=7)
     baseline_35d_cutoff = anchor_dt - datetime.timedelta(days=35)
@@ -682,7 +697,22 @@ def analyze_keyword_landscape(
         lang = _doc_attr(doc, "lang") or "ko"
         impact = _doc_attr(doc, "impact_level") or "MEDIUM"
         pub_at = _doc_attr(doc, "published_at")
-        pub_date = _to_iso_date(pub_at)
+        pub_naive = None
+        if isinstance(pub_at, datetime.datetime):
+            raw_naive = pub_at.astimezone(datetime.timezone.utc).replace(tzinfo=None) if pub_at.tzinfo else pub_at
+            pub_naive = raw_naive if raw_naive <= max_valid_dt else None
+        elif isinstance(pub_at, str) and len(pub_at) >= 10:
+            try:
+                parsed_iso = datetime.datetime.fromisoformat(pub_at.replace("Z", "+00:00"))
+                raw_naive = (
+                    parsed_iso.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+                    if parsed_iso.tzinfo
+                    else parsed_iso
+                )
+                pub_naive = raw_naive if raw_naive <= max_valid_dt else None
+            except ValueError:
+                pub_naive = None
+        pub_date = _to_iso_date(pub_naive) if pub_naive is not None else ""
         url = _doc_attr(doc, "url") or ""
 
         if lang == "ko":
@@ -705,7 +735,7 @@ def analyze_keyword_landscape(
             "doc_type": doc_type,
             "impact_level": impact,
             "published_at": pub_at.isoformat() if hasattr(pub_at, "isoformat") else (str(pub_at) if pub_at else None),
-            "published_date": pub_date,
+            "published_date": _to_iso_date(pub_at),
             "url": url,
         }
         doc_brief_map[doc_id] = brief
@@ -719,9 +749,6 @@ def analyze_keyword_landscape(
             kws = extract_policy_keywords(raw_title, content, category=category, lang=lang, max_keywords=6)
         doc_keywords_map[doc_id] = kws
 
-        pub_naive = None
-        if isinstance(pub_at, datetime.datetime):
-            pub_naive = pub_at.astimezone(datetime.timezone.utc).replace(tzinfo=None) if pub_at.tzinfo else pub_at
         is_recent = pub_naive is not None and pub_naive >= recent_14d_cutoff
         is_recent_7d = pub_naive is not None and pub_naive >= recent_7d_cutoff
         is_baseline_28d = pub_naive is not None and baseline_35d_cutoff <= pub_naive < recent_7d_cutoff

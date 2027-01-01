@@ -88,14 +88,17 @@ class KrOfficialRegionalScraper(BaseScraper):
                 html_txt = r_det.text
                 body = extract_article_body_from_html(html_txt, title=title)
                 s_det = BeautifulSoup(html_txt, "html.parser")
-                # 상세 페이지 메타 영역에서 실제 등록일 탐색
-                for meta_el in s_det.select(".date, .reg_date, .info, .view_info, th, td, dd, span"):
-                    txt = meta_el.get_text(" ", strip=True)
-                    if len(txt) <= 40:
-                        parsed_dt = parse_korean_date(txt)
-                        if parsed_dt is not None:
-                            pub_dt = parsed_dt
-                            break
+                # 상세 페이지 메타 영역에서 실제 등록일 탐색 (전용 메타 클래스 우선 -> 일반 셀 보조)
+                for sel in (".date, .reg_date, .info, .view_info", "th, td, dd, span"):
+                    for meta_el in s_det.select(sel):
+                        txt = meta_el.get_text(" ", strip=True)
+                        if len(txt) <= 40:
+                            parsed_dt = parse_korean_date(txt, allow_future=False)
+                            if parsed_dt is not None:
+                                pub_dt = parsed_dt
+                                break
+                    if pub_dt is not None:
+                        break
                 # 공식 첨부파일(.hwpx/.pdf/fileDown) 탐색
                 f_link = s_det.select_one(
                     'a[href*="nttFileDownload"], a[href*="fileDown"], a[href*="download"], '

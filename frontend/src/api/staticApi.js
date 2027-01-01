@@ -1,4 +1,6 @@
 const BASE_URL = (import.meta.env.BASE_URL || '/').replace(/\/+$/, '') + '/';
+const CACHE_TTL_MS = 10 * 60 * 1000; // 10분 TTL (장시간 열린 탭도 주기적 스냅샷 갱신 반영)
+const FUTURE_TOLERANCE_MS = 86400 * 1000;
 
 const cache = {
   documents: null,
@@ -8,6 +10,12 @@ const cache = {
   reports: null,
   autosave: null,
 };
+
+export function clearStaticApiCache() {
+  for (const key of Object.keys(cache)) {
+    cache[key] = null;
+  }
+}
 
 let sessionReports = [];
 const editedReportsMap = new Map();
@@ -51,6 +59,76 @@ const CROSS_LINGUAL_CONCEPTS_STATIC = [
   { domestic_term: '정서·안전', global_term: 'Student Wellbeing', ko: ['마음건강', '학교폭력', '안전', '상담'], en: ['Mental Health', 'Wellbeing', 'Safety', 'Student Support'] },
 ];
 
+const CROSS_LINGUAL_EQUIVALENTS_STATIC = {
+  'Higher Education': '대학',
+  'Early Childhood': '영유아·보육',
+  'Teacher Policy': '교원',
+  'Skills & Vocational': '직업계고',
+  'Student Assessment': '학력평가',
+  'Education Equity': '교육격차',
+  'Deep Learning': 'AI',
+  'School Policy': '교육과정',
+  STEM: '수업혁신',
+};
+
+const STATIC_KO_STOPWORDS = new Set([
+  '교육정책', '관련', '위한', '위해', '함께', '만드는', '통해', '대한', '대해', '따른', '통한',
+  '개최', '실시', '운영', '발표', '추진', '선정', '마련', '강화', '확대', '지원',
+  '계획', '방안', '사업', '안내', '공고', '모집', '시행', '진행', '개선', '제고',
+  '구축', '활성화', '조성', '도입', '확산', '점검', '평가', '결과', '현황', '대상',
+  '참여', '협력', '연계', '소통', '공감', '나눔', '우수', '사례', '현장', '중심',
+  '기반', '맞춤', '맞춤형', '통합', '종합', '체계', '공유', '사항', '정책', '관내',
+  '보도자료', '보도자료실', '공문서', '게시물', '게시물입니다', '홍보관', '소식',
+  '기사', '뉴스', '단독', '속보', '자막뉴스', '공식', '홈페이지', '웹사이트', '공문',
+  '배포', '자료', '제공', '확인', '열람', '세부', '주요', '내용', '핵심', '관련해',
+  '교육', '학교', '학생', '지역', '전국', '우리', '아이', '미래', '시대', '변화',
+  '잇는', '만든다', '만드', '읽는', '나선다', '함께하', '키우', '쉽고', '찾아가',
+  '더하기', '모색', '지적', '최고', '첨부', '사용', '공개', '연속', '확보',
+  '이야기', '성과', '도전', '관계부처합동', '표창', '추석', '동행', '대한민국',
+  '공동', '부담', 'tv', '중부매일', '교육행정·재정·자치', '직장어린이집', '설치의무',
+  '미이행', '사업장', '명단공표', '위반사실', '공표', '영유아보육법', '교육부', '교육청',
+  '시도교육청', '지원청', '교육지원청', '교육감', '곳으', '모색하', '간다', '만들어',
+]);
+
+const STATIC_EN_STOPWORDS = new Set([
+  'the', 'and', 'for', 'with', 'from', 'that', 'this', 'into', 'over', 'under',
+  'education', 'educational', 'school', 'schools', 'student', 'students', 'learning',
+  'department', 'ministry', 'government', 'federal', 'national', 'state', 'public',
+  'guidance', 'report', 'reports', 'news', 'latest', 'update', 'updates', 'policy',
+  'policies', 'program', 'programs', 'plan', 'plans', 'support', 'service', 'services',
+  'world', 'international', 'global', 'country', 'countries', 'korea', 'mext', 'moe', 'dfe',
+]);
+
+const STATIC_NUMERIC_RE = /^(?:\d[\d,.-]*|[0-9]+(?:년|월|일|개|명|건|차|단계|호|조|억|만|원|배|위|점|등급|%|p|%p|학년도|학기|권역|곳|종|기))$/i;
+const STATIC_REGIONAL_OFFICE_RE = /^[가-힣]+(?:시|도|광역시|특별시|특별자치시|특별자치도)?교육(?:청|지원청|원|소식|감)$/;
+const STATIC_KO_VERB_ENDING_RE = /(?:합니다|입니다|습니다|됩니다|봅니다|줍니다|드립니다|바랍니다|하다|한다|했다|된다|됐다|있다|없다|않다|이다|하며|하고|하여|하는|되는|적인|으로|에서|까지|부터|하실|는다|선다|든다|함께하|찾아가)$/;
+const STATIC_MEDIA_SUFFIX_RE = /(?:일보|신문|뉴스|투데이|저널|타임즈|타임스|경제|방송|통신|미디어|매일)$/;
+
+const STATIC_VARIANT_TO_CANONICAL = {
+  인공지능: 'AI',
+  'ai 교육': 'AI',
+  ai교육: 'AI',
+  'artificial intelligence': 'AI',
+  'ai 디지털교과서': 'AI 디지털교과서',
+  디지털교과서: 'AI 디지털교과서',
+  대학수학능력시험: '수능',
+  대학입시: '대입',
+  입시: '대입',
+  수시모집: '수시',
+  정시모집: '정시',
+  늘봄: '늘봄학교',
+  학폭: '학교폭력',
+  교권: '교권보호',
+  교사: '교원',
+  연수: '교원연수',
+  고등교육: '대학',
+  글로컬: '글로컬대학',
+  라이즈: 'RISE',
+  sw교육: '소프트웨어·코딩',
+  소프트웨어: '소프트웨어·코딩',
+  코딩: '소프트웨어·코딩',
+};
+
 function readJsonStorage(key, fallback) {
   try {
     const raw = localStorage.getItem(key);
@@ -82,13 +160,18 @@ function makeJsonResponse(data, status = 200, extraHeaders = {}) {
 }
 
 async function loadJson(key, filename) {
-  if (cache[key]) return cache[key];
+  const entry = cache[key];
+  const now = Date.now();
+  if (entry && now - entry.fetchedAt < CACHE_TTL_MS) {
+    return entry.data;
+  }
   const res = await fetch(`${BASE_URL}data/${filename}`, { cache: 'no-cache' });
   if (!res.ok) {
+    if (entry) return entry.data;
     throw new Error(`정적 스냅샷(${filename})을 불러오지 못했습니다 (${res.status})`);
   }
   const data = await res.json();
-  cache[key] = data;
+  cache[key] = { data, fetchedAt: now };
   return data;
 }
 
@@ -99,6 +182,22 @@ function parseDateMs(iso) {
   return Number.isNaN(ms) ? 0 : ms;
 }
 
+function parseValidPublishedMs(iso, nowMs = Date.now()) {
+  const ms = parseDateMs(iso);
+  if (ms <= 0 || ms > nowMs + FUTURE_TOLERANCE_MS) return 0;
+  return ms;
+}
+
+function computeSafeAnchorMs(docs, nowMs = Date.now()) {
+  let latestValid = 0;
+  for (const d of docs) {
+    const ms = parseValidPublishedMs(d.published_at, nowMs);
+    if (ms > latestValid) latestValid = ms;
+  }
+  if (latestValid <= 0) return nowMs;
+  return Math.min(nowMs, latestValid);
+}
+
 function toDateStr(iso) {
   if (!iso) return '';
   return String(iso).slice(0, 10);
@@ -106,13 +205,36 @@ function toDateStr(iso) {
 
 function splitKeywords(raw) {
   if (!raw) return [];
+  const rawStr = String(raw);
+  if (rawStr.includes('게시물입니다') || rawStr.includes('강화합니다') || rawStr.includes('직장어린이집')) {
+    return [];
+  }
   const seen = new Set();
   const out = [];
-  for (const part of String(raw).split(',')) {
-    const kw = part.trim();
-    if (!kw || kw.length < 2 || seen.has(kw)) continue;
-    seen.add(kw);
-    out.push(kw);
+  for (const part of rawStr.split(',')) {
+    const cleaned = part.trim().replace(/^#+/, '');
+    if (!cleaned || cleaned.length < 2) continue;
+    const low = cleaned.toLowerCase();
+    const mapped = STATIC_VARIANT_TO_CANONICAL[low];
+    let canonical = mapped || cleaned;
+    if (!mapped) {
+      if (STATIC_NUMERIC_RE.test(canonical)) continue;
+      const isEn = /^[A-Za-z0-9\s\-&]+$/.test(canonical);
+      if (isEn) {
+        if (canonical.length < 2 || STATIC_EN_STOPWORDS.has(low)) continue;
+        if (canonical.length === 2 && canonical !== 'AI' && canonical !== 'IB') continue;
+      } else {
+        if (canonical.length > 14) continue;
+        if (STATIC_KO_STOPWORDS.has(canonical) || STATIC_KO_STOPWORDS.has(low)) continue;
+        if (STATIC_REGIONAL_OFFICE_RE.test(canonical)) continue;
+        if (STATIC_KO_VERB_ENDING_RE.test(canonical)) continue;
+        if (STATIC_MEDIA_SUFFIX_RE.test(canonical) && canonical !== '개인미디어') continue;
+      }
+    }
+    if (seen.has(canonical)) continue;
+    seen.add(canonical);
+    out.push(canonical);
+    if (out.length >= 6) break;
   }
   return out;
 }
@@ -152,10 +274,11 @@ function filterDocuments(allDocs, params) {
   const search = (params.get('search') || '').trim();
   const { positives, negatives } = parseStaticSearch(search);
 
+  const nowMs = Date.now();
   let cutoffMs = 0;
   if (daysAgo > 0) {
-    const latestMs = allDocs.reduce((mx, d) => Math.max(mx, parseDateMs(d.published_at)), 0) || Date.now();
-    cutoffMs = Math.max(Date.now(), latestMs) - daysAgo * 86400 * 1000;
+    const anchorMs = computeSafeAnchorMs(allDocs, nowMs);
+    cutoffMs = anchorMs - daysAgo * 86400 * 1000;
   }
 
   return allDocs.filter((doc) => {
@@ -174,7 +297,10 @@ function filterDocuments(allDocs, params) {
     }
     if (schoolLevel && schoolLevel !== '전체' && doc.school_level !== schoolLevel) return false;
     if (impactLevel && impactLevel !== '전체' && (doc.impact_level || 'MEDIUM') !== impactLevel.toUpperCase()) return false;
-    if (cutoffMs > 0 && parseDateMs(doc.published_at) < cutoffMs) return false;
+    if (cutoffMs > 0) {
+      const pubMs = parseValidPublishedMs(doc.published_at, nowMs);
+      if (pubMs === 0 || pubMs < cutoffMs) return false;
+    }
     if (positives.length > 0 || negatives.length > 0) {
       const hay = [doc.title, doc.translated_title, doc.content, doc.attachment_text, doc.keywords, doc.source_name]
         .filter(Boolean)
@@ -216,6 +342,121 @@ function summarizeDocRef(doc) {
   };
 }
 
+function detectCommunitiesStatic(nodeIds, edges, nodeCounts, nodeCategories, maxClusters = 6) {
+  if (!nodeIds.length) return new Map();
+
+  const adj = new Map(nodeIds.map((n) => [n, []]));
+  for (const e of edges) {
+    const w = Number(e.weight || 1) * (1 + Number(e.strength || 0));
+    if (adj.has(e.source) && adj.has(e.target)) {
+      adj.get(e.source).push([e.target, w]);
+      adj.get(e.target).push([e.source, w]);
+    }
+  }
+
+  const connected = nodeIds.filter((n) => (adj.get(n) || []).length > 0);
+  const isolated = nodeIds.filter((n) => (adj.get(n) || []).length === 0);
+
+  const labels = new Map(connected.map((n) => [n, n]));
+  const ordered = [...connected].sort(
+    (a, b) => (nodeCounts.get(b) || 0) - (nodeCounts.get(a) || 0) || a.localeCompare(b)
+  );
+  const degWeight = new Map(
+    connected.map((n) => [n, (adj.get(n) || []).reduce((sum, [, w]) => sum + w, 0)])
+  );
+
+  for (let iter = 0; iter < 20; iter += 1) {
+    let changed = false;
+    for (const n of ordered) {
+      const vote = new Map();
+      const curLabel = labels.get(n);
+      vote.set(curLabel, 0.55);
+      for (const [nb, w] of adj.get(n) || []) {
+        const damp = 1 / (1 + Math.log1p(degWeight.get(nb) || 1) * 0.35);
+        const nbLbl = labels.get(nb);
+        vote.set(nbLbl, (vote.get(nbLbl) || 0) + w * damp);
+      }
+      let bestLabel = curLabel;
+      let bestScore = -Infinity;
+      let bestCount = -1;
+      for (const [lbl, sc] of vote.entries()) {
+        const rounded = Math.round(sc * 1e6) / 1e6;
+        const cnt = nodeCounts.get(lbl) || 0;
+        if (
+          rounded > bestScore ||
+          (rounded === bestScore && cnt > bestCount) ||
+          (rounded === bestScore && cnt === bestCount && lbl.localeCompare(bestLabel) < 0)
+        ) {
+          bestScore = rounded;
+          bestCount = cnt;
+          bestLabel = lbl;
+        }
+      }
+      if (bestLabel !== curLabel) {
+        labels.set(n, bestLabel);
+        changed = true;
+      }
+    }
+    if (!changed) break;
+  }
+
+  const groups = new Map();
+  for (const [n, lbl] of labels.entries()) {
+    if (!groups.has(lbl)) groups.set(lbl, []);
+    groups.get(lbl).push(n);
+  }
+  const sortedGroups = [...groups.values()].sort((a, b) => {
+    const sumA = a.reduce((s, m) => s + (nodeCounts.get(m) || 0), 0);
+    const sumB = b.reduce((s, m) => s + (nodeCounts.get(m) || 0), 0);
+    return sumB - sumA || b.length - a.length || a[0].localeCompare(b[0]);
+  });
+
+  const clusterMap = new Map();
+  const catToCluster = new Map();
+  const addCatVote = (cat, cid, weight) => {
+    if (!catToCluster.has(cat)) catToCluster.set(cat, new Map());
+    const cm = catToCluster.get(cat);
+    cm.set(cid, (cm.get(cid) || 0) + weight);
+  };
+  const topClusterForCat = (cat) => {
+    const cm = catToCluster.get(cat);
+    if (!cm || cm.size === 0) return null;
+    return [...cm.entries()].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0][0];
+  };
+
+  const connectedCap = Math.max(1, maxClusters - (isolated.length > 0 ? 1 : 0));
+  sortedGroups.slice(0, connectedCap).forEach((members, idx) => {
+    for (const m of members) {
+      clusterMap.set(m, idx);
+      addCatVote(nodeCategories.get(m) || '초중등교육', idx, nodeCounts.get(m) || 1);
+    }
+  });
+
+  const fallbackCid = sortedGroups.length > 0 ? Math.min(sortedGroups.length, maxClusters - 1) : 0;
+
+  for (const members of sortedGroups.slice(connectedCap)) {
+    const catCnt = new Map();
+    for (const m of members) {
+      const c = nodeCategories.get(m) || '초중등교육';
+      catCnt.set(c, (catCnt.get(c) || 0) + 1);
+    }
+    const domCat = [...catCnt.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || '초중등교육';
+    const targetCid = domCat === '글로벌 교육동향' ? fallbackCid : (topClusterForCat(domCat) ?? fallbackCid);
+    for (const m of members) {
+      clusterMap.set(m, targetCid);
+      addCatVote(nodeCategories.get(m) || '초중등교육', targetCid, nodeCounts.get(m) || 1);
+    }
+  }
+
+  for (const iso of isolated) {
+    const cat = nodeCategories.get(iso) || '초중등교육';
+    const targetCid = cat === '글로벌 교육동향' ? fallbackCid : (topClusterForCat(cat) ?? fallbackCid);
+    clusterMap.set(iso, targetCid);
+  }
+
+  return clusterMap;
+}
+
 function computeClientInsights(docs, topN, minEdge, includeDocs) {
   const totalDocs = docs.length;
   const nowIso = new Date().toISOString();
@@ -242,6 +483,7 @@ function computeClientInsights(docs, topN, minEdge, includeDocs) {
       doc_type_distribution: [],
       regional_top: [],
       timeline: [],
+      burst_keywords: [],
       high_impact_docs: [],
       generated_at: nowIso,
     };
@@ -256,11 +498,15 @@ function computeClientInsights(docs, topN, minEdge, includeDocs) {
   const dateMap = new Map();
   const kwDocs = new Map();
   const kwCats = new Map();
+  const kwDates = new Map();
   const pairDocs = new Map();
   const docKeywords = new Map();
 
-  const latestMs = docs.reduce((mx, d) => Math.max(mx, parseDateMs(d.published_at)), 0) || Date.now();
-  const recentCutoffMs = latestMs - 14 * 86400 * 1000;
+  const nowMs = Date.now();
+  const anchorMs = computeSafeAnchorMs(docs, nowMs);
+  const recent14dCutoff = anchorMs - 14 * 86400 * 1000;
+  const recent7dCutoff = anchorMs - 7 * 86400 * 1000;
+  const baseline35dCutoff = anchorMs - 35 * 86400 * 1000;
 
   for (const doc of docs) {
     if (doc.lang === 'ko') koreanCount += 1;
@@ -276,7 +522,8 @@ function computeClientInsights(docs, topN, minEdge, includeDocs) {
     const reg = doc.region || '기타';
     regMap.set(reg, (regMap.get(reg) || 0) + 1);
 
-    const dstr = toDateStr(doc.published_at);
+    const validMs = parseValidPublishedMs(doc.published_at, nowMs);
+    const dstr = validMs > 0 ? toDateStr(doc.published_at) : '';
     if (dstr) dateMap.set(dstr, (dateMap.get(dstr) || 0) + 1);
 
     const kws = splitKeywords(doc.keywords);
@@ -287,6 +534,10 @@ function computeClientInsights(docs, topN, minEdge, includeDocs) {
       if (!kwCats.has(kw)) kwCats.set(kw, new Map());
       const cm = kwCats.get(kw);
       cm.set(cat, (cm.get(cat) || 0) + 1);
+      if (dstr) {
+        if (!kwDates.has(kw)) kwDates.set(kw, []);
+        kwDates.get(kw).push(dstr);
+      }
     }
     for (let i = 0; i < kws.length; i += 1) {
       for (let j = i + 1; j < kws.length; j += 1) {
@@ -298,67 +549,155 @@ function computeClientInsights(docs, topN, minEdge, includeDocs) {
     }
   }
 
+  const effectiveTopN = Math.max(8, Math.min(topN, 200));
   const sortedKws = [...kwDocs.entries()]
     .sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))
-    .slice(0, topN);
+    .slice(0, effectiveTopN);
   const selectedSet = new Set(sortedKws.map(([k]) => k));
+  const nodeCounts = new Map(sortedKws.map(([k, list]) => [k, list.length]));
+  const nodeDomCats = new Map(
+    sortedKws.map(([kw]) => [
+      kw,
+      [...(kwCats.get(kw)?.entries() || [])].sort((a, b) => b[1] - a[1])[0]?.[0] || '초중등교육',
+    ])
+  );
   const maxCount = Math.max(sortedKws[0]?.[1]?.length || 1, 1);
 
-  const catPalette = [...catMap.entries()].sort((a, b) => b[1] - a[1]).map(([name]) => name);
-  const clusterIndexOfCat = (cat) => {
-    const idx = catPalette.indexOf(cat);
-    return idx >= 0 ? idx % 6 : 0;
-  };
-
-  let rawEdges = [];
+  const rawEdges = [];
   for (const item of pairDocs.values()) {
     if (!selectedSet.has(item.source) || !selectedSet.has(item.target)) continue;
     rawEdges.push(item);
   }
   let appliedMinEdge = minEdge;
+  if (totalDocs < 20 && appliedMinEdge > 1) {
+    appliedMinEdge = 1;
+  }
   let edgesFiltered = rawEdges.filter((e) => e.docs.length >= appliedMinEdge);
-  if (edgesFiltered.length === 0 && appliedMinEdge > 1) {
+  if (edgesFiltered.length < 6 && appliedMinEdge > 1) {
     appliedMinEdge = 1;
     edgesFiltered = rawEdges.filter((e) => e.docs.length >= 1);
   }
-  edgesFiltered.sort((a, b) => b.docs.length - a.docs.length);
-  const maxEdgeWeight = Math.max(edgesFiltered[0]?.docs.length || 1, 1);
+
+  const effectiveMaxEdges = Math.min(380, Math.max(120, effectiveTopN * 3));
+  const edges = edgesFiltered
+    .map((e) => {
+      const w = e.docs.length;
+      const unionSize = (nodeCounts.get(e.source) || 0) + (nodeCounts.get(e.target) || 0) - w;
+      const jaccard = unionSize > 0 ? Number((w / unionSize).toFixed(3)) : 0;
+      const dates = e.docs
+        .map((d) => (parseValidPublishedMs(d.published_at, nowMs) > 0 ? toDateStr(d.published_at) : ''))
+        .filter(Boolean)
+        .sort();
+      return {
+        id: `${e.source}__${e.target}`,
+        source: e.source,
+        target: e.target,
+        weight: w,
+        strength: jaccard,
+        first_seen: dates[0] || '',
+        last_seen: dates[dates.length - 1] || '',
+        doc_ids: e.docs.slice(0, 25).map((d) => d.id),
+        sample_docs: e.docs.slice(0, 5).map(summarizeDocRef),
+        top_docs: e.docs.slice(0, 5).map(summarizeDocRef),
+      };
+    })
+    .sort((a, b) => b.weight - a.weight || b.strength - a.strength || a.source.localeCompare(b.source))
+    .slice(0, effectiveMaxEdges);
+
+  // 한·영 교차 언어 온톨로지 브리지 엣지 자동 보강
+  const existingEdgeKeys = new Set();
+  for (const e of edges) {
+    existingEdgeKeys.add(`${e.source}__${e.target}`);
+    existingEdgeKeys.add(`${e.target}__${e.source}`);
+  }
+  for (const [enTerm, koTerm] of Object.entries(CROSS_LINGUAL_EQUIVALENTS_STATIC)) {
+    if (selectedSet.has(enTerm) && selectedSet.has(koTerm) && !existingEdgeKeys.has(`${enTerm}__${koTerm}`)) {
+      const enDocs = kwDocs.get(enTerm) || [];
+      const koDocs = kwDocs.get(koTerm) || [];
+      const combined = [...enDocs.slice(0, 10), ...koDocs.slice(0, 10)].slice(0, 20);
+      const dates = [...(kwDates.get(enTerm) || []), ...(kwDates.get(koTerm) || [])].filter(Boolean).sort();
+      edges.push({
+        id: `${enTerm}__${koTerm}`,
+        source: enTerm,
+        target: koTerm,
+        weight: Math.max(1, Math.min(nodeCounts.get(enTerm) || 1, nodeCounts.get(koTerm) || 1)),
+        strength: 0.65,
+        first_seen: dates[0] || '',
+        last_seen: dates[dates.length - 1] || '',
+        doc_ids: combined.map((d) => d.id),
+        sample_docs: combined.slice(0, 5).map(summarizeDocRef),
+        top_docs: combined.slice(0, 5).map(summarizeDocRef),
+        edge_type: 'cross_lingual',
+      });
+      existingEdgeKeys.add(`${enTerm}__${koTerm}`);
+      existingEdgeKeys.add(`${koTerm}__${enTerm}`);
+    }
+  }
 
   const adj = new Map();
-  for (const kw of selectedSet) adj.set(kw, []);
-  const edges = edgesFiltered.slice(0, 260).map((e) => {
-    const w = e.docs.length;
-    adj.get(e.source).push({ keyword: e.target, weight: w });
-    adj.get(e.target).push({ keyword: e.source, weight: w });
-    const dates = e.docs.map((d) => toDateStr(d.published_at)).filter(Boolean).sort();
-    return {
-      id: `${e.source}__${e.target}`,
-      source: e.source,
-      target: e.target,
-      weight: w,
-      strength: Number((w / maxEdgeWeight).toFixed(2)),
-      first_seen: dates[0] || '',
-      last_seen: dates[dates.length - 1] || '',
-      doc_ids: e.docs.map((d) => d.id),
-      sample_docs: e.docs.slice(0, 5).map(summarizeDocRef),
-      top_docs: e.docs.slice(0, 5).map(summarizeDocRef),
-    };
-  });
+  const weightedDeg = new Map();
+  for (const kw of selectedSet) {
+    adj.set(kw, []);
+    weightedDeg.set(kw, 0);
+  }
+  for (const e of edges) {
+    adj.get(e.source)?.push({ keyword: e.target, weight: e.weight });
+    adj.get(e.target)?.push({ keyword: e.source, weight: e.weight });
+    weightedDeg.set(e.source, (weightedDeg.get(e.source) || 0) + e.weight);
+    weightedDeg.set(e.target, (weightedDeg.get(e.target) || 0) + e.weight);
+  }
+  const maxWdeg = Math.max(...weightedDeg.values(), 1);
 
-  const maxDegree = Math.max(...[...adj.values()].map((list) => list.length), 1);
+  const nodeIdList = sortedKws.map(([kw]) => kw);
+  const rawClusterMap = detectCommunitiesStatic(nodeIdList, edges, nodeCounts, nodeDomCats, 6);
 
   const nodes = sortedKws.map(([kw, kdocs]) => {
     const count = kdocs.length;
     const share = Number(((count / totalDocs) * 100).toFixed(1));
     const weight = Number((count / maxCount).toFixed(3));
     const tfidf = Number((count * (1 + Math.log((totalDocs + 1) / (count + 1)))).toFixed(2));
-    const neighbors = (adj.get(kw) || []).sort((a, b) => b.weight - a.weight);
+    const neighbors = (adj.get(kw) || []).sort((a, b) => b.weight - a.weight || a.keyword.localeCompare(b.keyword));
     const degree = neighbors.length;
-    const centrality = Number(((degree / maxDegree) * 100).toFixed(1));
-    const topCat = [...(kwCats.get(kw)?.entries() || [])].sort((a, b) => b[1] - a[1])[0]?.[0] || '초중등교육';
-    const cluster = clusterIndexOfCat(topCat);
-    const recentCount = kdocs.filter((d) => parseDateMs(d.published_at) >= recentCutoffMs).length;
-    const dates = kdocs.map((d) => toDateStr(d.published_at)).filter(Boolean).sort();
+    const centrality = Number((((weightedDeg.get(kw) || 0) / maxWdeg) * 100).toFixed(1));
+    const topCat = nodeDomCats.get(kw) || '초중등교육';
+    const cluster = rawClusterMap.get(kw) ?? 0;
+
+    let recentCount = 0;
+    let r7 = 0;
+    let b28 = 0;
+    const dayBuckets = [0, 0, 0, 0, 0, 0, 0];
+    for (const d of kdocs) {
+      const t = parseValidPublishedMs(d.published_at, nowMs);
+      if (t <= 0) continue;
+      if (t >= recent14dCutoff) recentCount += 1;
+      if (t >= recent7dCutoff) r7 += 1;
+      else if (t >= baseline35dCutoff && t < recent7dCutoff) b28 += 1;
+      const ageDays = Math.max(0, Math.floor((anchorMs - t) / (86400 * 1000)));
+      if (ageDays < 28) {
+        const bIdx = 6 - Math.min(6, Math.floor(ageDays / 4));
+        dayBuckets[bIdx] += 1;
+      }
+    }
+
+    const baselineWeekly = Number((b28 / 4).toFixed(2));
+    let wowPct = 0;
+    let burstZ = 0;
+    let momentum = 'steady';
+    if (b28 === 0 && r7 >= 2) {
+      wowPct = 100 * r7;
+      burstZ = Number(Math.min(5, r7 * 1.1).toFixed(2));
+      momentum = 'new';
+    } else if (baselineWeekly > 0) {
+      wowPct = Number((((r7 - baselineWeekly) / baselineWeekly) * 100).toFixed(1));
+      burstZ = Number(((r7 - baselineWeekly) / Math.sqrt(baselineWeekly + 0.5)).toFixed(2));
+      if (r7 >= 2 && (burstZ >= 0.9 || wowPct >= 50)) {
+        momentum = 'emerging';
+      } else if (wowPct <= -40) {
+        momentum = 'cooling';
+      }
+    }
+
+    const dates = [...(kwDates.get(kw) || [])].sort();
     return {
       id: kw,
       label: kw,
@@ -371,15 +710,88 @@ function computeClientInsights(docs, topN, minEdge, includeDocs) {
       cluster,
       category: topCat,
       recent_count: recentCount,
+      recent_7d: r7,
+      baseline_weekly: baselineWeekly,
+      wow_pct: wowPct,
+      burst_z: burstZ,
+      momentum,
+      sparkline: dayBuckets,
+      cross_lingual_pair: CROSS_LINGUAL_EQUIVALENTS_STATIC[kw] || null,
       first_seen: dates[0] || '',
       last_seen: dates[dates.length - 1] || '',
-      bridge_score: centrality,
-      is_bridge: degree >= 4 && centrality >= 50,
+      bridge_score: 0,
+      is_bridge: false,
       related: neighbors.slice(0, 6),
-      doc_ids: kdocs.map((d) => d.id),
-      top_docs: kdocs.slice(0, 6).map(summarizeDocRef),
+      doc_ids: kdocs.slice(0, 40).map((d) => d.id),
+      top_docs: kdocs.slice(0, 8).map(summarizeDocRef),
     };
   });
+
+  // 클러스터 규모 순 ID 재정렬 (0, 1, 2, ...)
+  const clusterGroups = new Map();
+  for (const n of nodes) {
+    if (!clusterGroups.has(n.cluster)) clusterGroups.set(n.cluster, []);
+    clusterGroups.get(n.cluster).push(n);
+  }
+  const rawClusters = [...clusterGroups.entries()]
+    .map(([oldCid, cnodes]) => {
+      const sortedMembers = [...cnodes].sort(
+        (a, b) => b.centrality - a.centrality || b.count - a.count || a.label.localeCompare(b.label)
+      );
+      const docSet = new Set();
+      const topDocList = [];
+      for (const n of sortedMembers) {
+        for (const id of n.doc_ids) docSet.add(id);
+        for (const td of n.top_docs) {
+          if (!topDocList.some((x) => x.id === td.id)) topDocList.push(td);
+        }
+      }
+      return {
+        old_id: oldCid,
+        name: sortedMembers.slice(0, 3).map((n) => n.label).join(' · '),
+        keywords: sortedMembers.map((n) => n.label),
+        keyword_count: sortedMembers.length,
+        doc_count: docSet.size,
+        top_docs: topDocList.slice(0, 5),
+      };
+    })
+    .sort((a, b) => b.doc_count - a.doc_count || b.keyword_count - a.keyword_count || a.name.localeCompare(b.name));
+
+  const clusterRemap = new Map(rawClusters.map((c, idx) => [c.old_id, idx]));
+  const clusters = rawClusters.map((c, idx) => ({
+    id: idx,
+    name: c.name,
+    color_index: idx,
+    keywords: c.keywords,
+    keyword_count: c.keyword_count,
+    doc_count: c.doc_count,
+    top_docs: c.top_docs,
+  }));
+
+  const nodeClusterById = new Map();
+  for (const n of nodes) {
+    n.cluster = clusterRemap.get(n.cluster) ?? 0;
+    nodeClusterById.set(n.id, n.cluster);
+  }
+
+  // 타 클러스터 교량(Bridge) 점수 산정
+  const crossW = new Map();
+  const totalW = new Map();
+  for (const e of edges) {
+    const ew = Number(e.weight || 1);
+    totalW.set(e.source, (totalW.get(e.source) || 0) + ew);
+    totalW.set(e.target, (totalW.get(e.target) || 0) + ew);
+    if (nodeClusterById.get(e.source) !== nodeClusterById.get(e.target)) {
+      crossW.set(e.source, (crossW.get(e.source) || 0) + ew);
+      crossW.set(e.target, (crossW.get(e.target) || 0) + ew);
+    }
+  }
+  for (const n of nodes) {
+    const tw = totalW.get(n.id) || 0;
+    const ratio = tw > 0 ? (crossW.get(n.id) || 0) / tw : 0;
+    n.bridge_score = Number((ratio * 100).toFixed(1));
+    n.is_bridge = n.degree >= 2 && ratio >= 0.35;
+  }
 
   const wordcloud = nodes.map((n) => ({
     text: n.label,
@@ -391,50 +803,35 @@ function computeClientInsights(docs, topN, minEdge, includeDocs) {
     cluster: n.cluster,
     category: n.category,
     recent_count: n.recent_count,
-    related: n.related,
+    momentum: n.momentum,
+    burst_z: n.burst_z,
+    related: n.related.slice(0, 4),
     doc_ids: n.doc_ids,
     top_docs: n.top_docs,
   }));
-
-  const clusterGroups = new Map();
-  for (const n of nodes) {
-    if (!clusterGroups.has(n.cluster)) clusterGroups.set(n.cluster, []);
-    clusterGroups.get(n.cluster).push(n);
-  }
-  const clusters = [...clusterGroups.entries()]
-    .map(([cid, cnodes]) => {
-      const docSet = new Set();
-      const topDocList = [];
-      for (const n of cnodes) {
-        for (const id of n.doc_ids) docSet.add(id);
-        for (const td of n.top_docs) {
-          if (!topDocList.some((x) => x.id === td.id)) topDocList.push(td);
-        }
-      }
-      return {
-        id: cid,
-        name: cnodes.slice(0, 3).map((n) => n.label).join(' · '),
-        color_index: cid % 6,
-        keywords: cnodes.map((n) => n.label),
-        keyword_count: cnodes.length,
-        doc_count: docSet.size,
-        top_docs: topDocList.slice(0, 5),
-      };
-    })
-    .sort((a, b) => b.doc_count - a.doc_count);
 
   const docNodes = [];
   const docEdges = [];
   if (includeDocs) {
     const scoredDocs = docs
-      .map((d) => ({ doc: d, matched: (docKeywords.get(d.id) || []).filter((k) => selectedSet.has(k)) }))
-      .filter((x) => x.matched.length >= 2)
-      .slice(0, 45);
+      .map((d) => {
+        const matched = (docKeywords.get(d.id) || []).filter((k) => selectedSet.has(k));
+        const distinctClusters = new Set(matched.map((k) => nodeClusterById.get(k) ?? 0)).size;
+        const impactBonus = d.impact_level === 'HIGH' ? 2 : 0;
+        const score = matched.length * 2 + distinctClusters * 3 + impactBonus;
+        return { doc: d, matched, score };
+      })
+      .filter((x) => x.matched.length > 0)
+      .sort((a, b) => b.score - a.score || b.matched.length - a.matched.length)
+      .slice(0, 75);
+
     for (const { doc, matched } of scoredDocs) {
-      const pubDate = toDateStr(doc.published_at);
+      const validMs = parseValidPublishedMs(doc.published_at, nowMs);
+      const pubDate = validMs > 0 ? toDateStr(doc.published_at) : toDateStr(doc.published_at);
       const rawTitle = doc.translated_title || doc.title || '';
-      const shortTitle = rawTitle.length > 26 ? `${rawTitle.slice(0, 26)}…` : rawTitle;
+      const shortTitle = rawTitle.length > 22 ? `${rawTitle.slice(0, 22)}…` : rawTitle;
       const docNodeId = `doc:${doc.id}`;
+      const domCluster = nodeClusterById.get(matched[0]) ?? 0;
       docNodes.push({
         id: docNodeId,
         doc_id: doc.id,
@@ -445,19 +842,19 @@ function computeClientInsights(docs, topN, minEdge, includeDocs) {
         category: doc.category || '초중등교육',
         impact_level: doc.impact_level || 'MEDIUM',
         published_date: pubDate,
-        first_seen: pubDate,
-        cluster: clusterIndexOfCat(doc.category || '초중등교육'),
+        first_seen: validMs > 0 ? pubDate : '',
+        cluster: domCluster,
         degree: matched.length,
         node_type: 'document',
       });
-      for (const kw of matched.slice(0, 5)) {
+      for (const kw of matched.slice(0, 6)) {
         docEdges.push({
           id: `${docNodeId}__${kw}`,
           source: docNodeId,
           target: kw,
           weight: 1,
           strength: 0.45,
-          first_seen: pubDate,
+          first_seen: validMs > 0 ? pubDate : '',
           edge_type: 'mentions',
         });
       }
@@ -483,41 +880,22 @@ function computeClientInsights(docs, topN, minEdge, includeDocs) {
     .slice(0, 8)
     .map(summarizeDocRef);
 
-  const recent7dCutoff = latestMs - 7 * 86400 * 1000;
-  const baselineCutoff = latestMs - 28 * 86400 * 1000;
   const burstKeywords = nodes
-    .map((n) => {
-      const kdocs = kwDocs.get(n.label) || [];
-      const r7 = kdocs.filter((d) => parseDateMs(d.published_at) >= recent7dCutoff).length;
-      const baseTotal = kdocs.filter((d) => {
-        const t = parseDateMs(d.published_at);
-        return t >= baselineCutoff && t < recent7dCutoff;
-      }).length;
-      const baseWeekly = Number((baseTotal / 3).toFixed(2));
-      const wowPct = baseWeekly > 0 ? Math.round(((r7 - baseWeekly) / baseWeekly) * 100) : r7 > 0 ? 100 : 0;
-      const burstZ = Number(((r7 - baseWeekly) / Math.sqrt(Math.max(baseWeekly, 0.5))).toFixed(2));
-      const sparkline = [6, 5, 4, 3, 2, 1, 0].map((dIdx) => {
-        const dayStart = latestMs - (dIdx + 1) * 86400 * 1000;
-        const dayEnd = latestMs - dIdx * 86400 * 1000;
-        return kdocs.filter((d) => {
-          const t = parseDateMs(d.published_at);
-          return t >= dayStart && t < dayEnd;
-        }).length;
-      });
-      return {
-        keyword: n.label,
-        category: n.category,
-        count: n.count,
-        recent_7d: r7,
-        baseline_weekly: baseWeekly,
-        wow_pct: wowPct,
-        burst_z: burstZ,
-        momentum: burstZ >= 1.5 ? 'surging' : burstZ >= 0.4 ? 'rising' : burstZ <= -0.8 ? 'cooling' : 'steady',
-        sparkline,
-      };
-    })
-    .sort((a, b) => b.burst_z - a.burst_z || b.recent_7d - a.recent_7d)
-    .slice(0, 10);
+    .filter((n) => n.recent_7d >= 2 || n.momentum === 'emerging' || n.momentum === 'new')
+    .map((n) => ({
+      keyword: n.label,
+      category: n.category,
+      count: n.count,
+      recent_7d: n.recent_7d,
+      baseline_weekly: n.baseline_weekly,
+      wow_pct: n.wow_pct,
+      burst_z: n.burst_z,
+      momentum: n.momentum,
+      sparkline: n.sparkline,
+      doc_ids: n.doc_ids.slice(0, 8),
+    }))
+    .sort((a, b) => b.burst_z - a.burst_z || b.recent_7d - a.recent_7d || b.count - a.count)
+    .slice(0, 8);
 
   const topCat = catDist[0];
   const topKw = nodes[0];
@@ -535,37 +913,49 @@ function computeClientInsights(docs, topN, minEdge, includeDocs) {
       title: `'${topKw.label}' 최다 출현 (${topKw.count}건)`,
       summary: `전체 분석 문서의 ${topKw.share}%에서 등장하며 ${topKw.degree}개 키워드와 연결되어 있습니다.`,
       metric: `${topKw.count}건`,
-      related_keywords: topKw.related.slice(0, 3).map((r) => r.keyword),
+      related_keywords: [topKw.label, ...topKw.related.slice(0, 3).map((r) => r.keyword)],
       doc_ids: topKw.doc_ids.slice(0, 6),
     });
   }
   if (topEdge) {
     signals.push({
       id: 'top-pair',
-      type: 'cooccurrence',
+      type: 'hub',
       badge: '동시 출현',
-      title: `${topEdge.source} — ${topEdge.target}`,
+      title: `${topEdge.source} ↔ ${topEdge.target}`,
       summary: `두 주제가 ${topEdge.weight}건의 문서에서 함께 다뤄지며 정책 연계 흐름을 보입니다.`,
       metric: `${topEdge.weight}건`,
       related_keywords: [topEdge.source, topEdge.target],
       doc_ids: topEdge.doc_ids.slice(0, 6),
     });
   }
-  if (topCat) {
+  if (clusters[0]) {
     signals.push({
-      id: 'top-category',
-      type: 'category',
-      badge: '주도 분야',
-      title: `${topCat.name} (${topCat.share}%)`,
-      summary: `선택된 조건에서 가장 높은 비중(${topCat.count}건)을 차지하는 정책 영역입니다.`,
-      metric: `${topCat.count}건`,
-      related_keywords: nodes.filter((n) => n.category === topCat.name).slice(0, 3).map((n) => n.label),
-      doc_ids: docs.filter((d) => d.category === topCat.name).slice(0, 6).map((d) => d.id),
+      id: 'top-cluster',
+      type: 'cluster',
+      badge: '주도 의제 군집',
+      title: `군집 1: ${clusters[0].name}`,
+      summary: `${clusters[0].keyword_count}개 키워드가 하나의 정책 의제군으로 묶이며 총 ${clusters[0].doc_count}건의 자료가 연결됩니다.`,
+      metric: `${clusters[0].doc_count}건`,
+      related_keywords: clusters[0].keywords.slice(0, 4),
+      doc_ids: clusters[0].top_docs.map((d) => d.id),
+    });
+  }
+  if (highImpactCount > 0 && highImpactDocs[0]) {
+    signals.push({
+      id: 'top-impact',
+      type: 'impact',
+      badge: '중점과제 포착',
+      title: `파급력 '상(HIGH)' 중점 정책 ${highImpactCount}건`,
+      summary: `[${highImpactDocs[0].source_name}] '${highImpactDocs[0].title}' 등 주요 제도·예산 과제가 감지되었습니다.`,
+      metric: `${highImpactCount}건`,
+      related_keywords: [],
+      doc_ids: highImpactDocs.map((d) => d.id),
     });
   }
 
   const maxPossibleEdges = nodes.length > 1 ? (nodes.length * (nodes.length - 1)) / 2 : 1;
-  const density = Number((edges.length / maxPossibleEdges).toFixed(4));
+  const density = Number((edges.length / maxPossibleEdges).toFixed(3));
 
   return {
     total_docs: totalDocs,
@@ -621,9 +1011,12 @@ function getDocDomainsStatic(doc) {
 function buildStaticRegionalCompare(allDocs, selectedRegions, keyword, daysAgo) {
   let docs = allDocs;
   if (daysAgo > 0) {
-    const latestMs = allDocs.reduce((mx, d) => Math.max(mx, parseDateMs(d.published_at)), 0) || Date.now();
-    const cutoff = Math.max(Date.now(), latestMs) - daysAgo * 86400 * 1000;
-    docs = docs.filter((d) => parseDateMs(d.published_at) >= cutoff);
+    const nowMs = Date.now();
+    const cutoff = computeSafeAnchorMs(allDocs, nowMs) - daysAgo * 86400 * 1000;
+    docs = docs.filter((d) => {
+      const t = parseValidPublishedMs(d.published_at, nowMs);
+      return t > 0 && t >= cutoff;
+    });
   }
   const kwFilter = (keyword || '').trim().toLowerCase();
   if (kwFilter) {
@@ -689,9 +1082,12 @@ function buildStaticRegionalCompare(allDocs, selectedRegions, keyword, daysAgo) 
 function buildStaticGlobalCompare(allDocs, domain, daysAgo) {
   let docs = allDocs;
   if (daysAgo > 0) {
-    const latestMs = allDocs.reduce((mx, d) => Math.max(mx, parseDateMs(d.published_at)), 0) || Date.now();
-    const cutoff = Math.max(Date.now(), latestMs) - daysAgo * 86400 * 1000;
-    docs = docs.filter((d) => parseDateMs(d.published_at) >= cutoff);
+    const nowMs = Date.now();
+    const cutoff = computeSafeAnchorMs(allDocs, nowMs) - daysAgo * 86400 * 1000;
+    docs = docs.filter((d) => {
+      const t = parseValidPublishedMs(d.published_at, nowMs);
+      return t > 0 && t >= cutoff;
+    });
   }
   const domestic = docs.filter((d) => d.lang === 'ko' && !(d.region || '').startsWith('해외') && !(d.region || '').startsWith('국제기구'));
   const international = docs.filter((d) => d.lang !== 'ko' || (d.region || '').startsWith('해외') || (d.region || '').startsWith('국제기구'));
@@ -765,9 +1161,12 @@ function buildStaticGlobalCompare(allDocs, domain, daysAgo) {
 function buildStaticLifecycle(allDocs, keyword, category, daysAgo) {
   let docs = allDocs;
   if (daysAgo > 0) {
-    const latestMs = allDocs.reduce((mx, d) => Math.max(mx, parseDateMs(d.published_at)), 0) || Date.now();
-    const cutoff = Math.max(Date.now(), latestMs) - daysAgo * 86400 * 1000;
-    docs = docs.filter((d) => parseDateMs(d.published_at) >= cutoff);
+    const nowMs = Date.now();
+    const cutoff = computeSafeAnchorMs(allDocs, nowMs) - daysAgo * 86400 * 1000;
+    docs = docs.filter((d) => {
+      const t = parseValidPublishedMs(d.published_at, nowMs);
+      return t > 0 && t >= cutoff;
+    });
   }
   if (category && category !== '전체') {
     docs = docs.filter((d) => d.category === category);
@@ -901,9 +1300,12 @@ function generateStaticReport(allDocs, theme, daysAgo, docType, region = null, s
       docs = docs.filter((d) => d.school_level === schoolLevel);
     }
     if (daysAgo > 0) {
-      const latestMs = docs.reduce((mx, d) => Math.max(mx, parseDateMs(d.published_at)), 0) || Date.now();
-      const cutoff = Math.max(Date.now(), latestMs) - daysAgo * 86400 * 1000;
-      docs = docs.filter((d) => parseDateMs(d.published_at) >= cutoff);
+      const nowMs = Date.now();
+      const cutoff = computeSafeAnchorMs(docs, nowMs) - daysAgo * 86400 * 1000;
+      docs = docs.filter((d) => {
+        const t = parseValidPublishedMs(d.published_at, nowMs);
+        return t > 0 && t >= cutoff;
+      });
     }
     if (theme && theme !== '전체 종합') {
       const q = theme.toLowerCase();
@@ -1141,7 +1543,11 @@ export async function staticApiFetch(path, options = {}) {
       const precomputed = includeDocs
         ? await loadJson('insightsWithDocs', 'insights_with_docs.json')
         : await loadJson('insights', 'insights.json');
-      return makeJsonResponse(precomputed);
+      const maxValidDateStr = new Date(Date.now() + FUTURE_TOLERANCE_MS).toISOString().slice(0, 10);
+      const hasFutureTimeline = (precomputed?.timeline || []).some((pt) => pt.date && pt.date > maxValidDateStr);
+      if (!hasFutureTimeline) {
+        return makeJsonResponse(precomputed);
+      }
     }
 
     const allDocs = await loadJson('documents', 'documents.json');
