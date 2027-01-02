@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "./styles/tokens.css";
+@import "./styles/hud.css";
 @import "./styles/graph.css";
 @import "./styles/markdown.css";
 @import "./styles/print.css";
@@ -15,8 +16,8 @@
   }
 
   body {
-    min-height: 100vh;
-    overflow-x: hidden;
+    min-block-size: 100dvh;
+    overflow-x: clip;
     background-color: var(--bg-canvas);
     color: var(--text-primary);
     line-height: 1.55;
@@ -34,8 +35,8 @@
   }
 
   ::-webkit-scrollbar {
-    width: 7px;
-    height: 7px;
+    width: 6px;
+    height: 6px;
   }
 
   ::-webkit-scrollbar-track {
@@ -54,6 +55,12 @@
 
 .icon-spin {
   animation: ke-spin 1s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .icon-spin {
+    animation-duration: 6s;
+  }
 }
 
 @keyframes ke-spin {

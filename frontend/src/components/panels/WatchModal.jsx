@@ -29,17 +29,20 @@ export default function WatchModal({
   onOpenPolicyById,
   onNotificationsChanged,
   onNotify,
+  initialRegion = null,
 }) {
-  const [tab, setTab] = useState('notifications'); // 'notifications' | 'rules'
+  const [tab, setTab] = useState(() => (initialRegion ? 'rules' : 'notifications')); // 'notifications' | 'rules'
   const [rules, setRules] = useState([]);
   const [notifications, setNotifications] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
 
   // 신규 규칙 폼
-  const [name, setName] = useState('');
+  const [name, setName] = useState(() =>
+    initialRegion ? `${initialRegion} 주요 정책 감시` : ''
+  );
   const [keywords, setKeywords] = useState('');
   const [category, setCategory] = useState('전체');
-  const [region, setRegion] = useState('전체');
+  const [region, setRegion] = useState(() => initialRegion || '전체');
   const [docType, setDocType] = useState('전체');
   const [impactLevel, setImpactLevel] = useState('전체');
   const [webhookUrl, setWebhookUrl] = useState('');

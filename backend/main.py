@@ -447,13 +447,16 @@ def run_collection_pipeline(
                     failed_sources_out.append(source_name)
             if raw_items:
                 fetched_batches.append((source_name, raw_items))
-            if completed % 4 == 0 or completed == total_sources:
-                event_bus.publish("collection_progress", {
-                    "trigger": trigger,
-                    "scanned_sources": completed,
-                    "total_sources": total_sources,
-                    "last_source": source_name,
-                })
+            event_bus.publish("collection_progress", {
+                "trigger": trigger,
+                "scanned_sources": completed,
+                "total_sources": total_sources,
+                "last_source": source_name,
+                "doc_type": doc_type,
+                "status": status,
+                "latency_ms": latency_ms,
+                "fetched_count": len(raw_items),
+            })
 
     new_docs_count = 0
     recent_cutoff = utc_now() - datetime.timedelta(days=14)
@@ -998,7 +1001,7 @@ def get_documents(
     days_ago: Optional[int] = None,
     sort_by: Optional[str] = "latest",
     offset: int = Query(0, ge=0),
-    limit: int = Query(50, ge=1, le=200),
+    limit: int = Query(50, ge=1, le=1000),
     include_meta: bool = Query(False),
     db: Session = Depends(get_db),
 ):
@@ -1343,9 +1346,30 @@ def get_stats(db: Session = Depends(get_db)):
     cat_counts = db.query(PolicyDocument.category, func.count(PolicyDocument.id)).group_by(PolicyDocument.category).all()
     categories = {cat or "미분류": cnt for cat, cnt in cat_counts}
 
-    # 지역별 집계
+    # 지역별 집계 + 상황실 텔레메트리 요약 (region_metrics)
     reg_counts = db.query(PolicyDocument.region, func.count(PolicyDocument.id)).group_by(PolicyDocument.region).all()
     regions = {reg or "기타": cnt for reg, cnt in reg_counts}
+
+    reg_metric_rows = (
+        db.query(
+            PolicyDocument.region,
+            func.count(PolicyDocument.id),
+            func.sum(case((PolicyDocument.impact_level == "HIGH", 1), else_=0)),
+            func.avg(PolicyDocument.impact_score),
+            func.max(PolicyDocument.published_at),
+        )
+        .group_by(PolicyDocument.region)
+        .all()
+    )
+    region_metrics = {}
+    for reg, cnt, high_cnt, avg_imp, latest_dt in reg_metric_rows:
+        key = reg or "기타"
+        region_metrics[key] = {
+            "count": int(cnt or 0),
+            "high_count": int(high_cnt or 0),
+            "avg_impact": round(float(avg_imp or 50.0), 1),
+            "latest_at": latest_dt.isoformat() if latest_dt else None,
+        }
 
     # 문서 유형별 집계
     type_counts = db.query(PolicyDocument.doc_type, func.count(PolicyDocument.id)).group_by(PolicyDocument.doc_type).all()
@@ -1371,6 +1395,7 @@ def get_stats(db: Session = Depends(get_db)):
         "available_school_levels": SCHOOL_LEVELS,
         "school_levels": school_levels,
         "regions": regions,
+        "region_metrics": region_metrics,
         "doc_types": doc_types,
         "total_channels": TOTAL_CHANNEL_COUNT,
         "autosave": {

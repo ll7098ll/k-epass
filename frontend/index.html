@@ -1,20 +1,40 @@
 <!doctype html>
-<html lang="ko">
+<html lang="ko" data-theme="light">
   <head>
     <meta charset="UTF-8" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      (function () {
+        try {
+          var pref = localStorage.getItem('kepass_theme_pref') || localStorage.getItem('eduradar_theme') || 'light';
+          var sysDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          var resolved = pref === 'system' ? (sysDark ? 'dark' : 'light') : (pref === 'dark' ? 'dark' : 'light');
+          document.documentElement.setAttribute('data-theme', resolved);
+          var meta = document.querySelector('meta[name="color-scheme"]');
+          if (meta) meta.setAttribute('content', pref === 'system' ? 'light dark' : resolved);
+        } catch (e) {
+          document.documentElement.setAttribute('data-theme', 'light');
+        }
+      })();
+    </script>
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#f7f6f2" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#10131a" media="(prefers-color-scheme: dark)" />
-    <title>K-EPASS · 교육정책 인텔리전스</title>
+    <meta name="theme-color" content="#eff4fa" />
+    <title>K-EPASS · 교육정책 통합 상황실</title>
     <meta
       name="description"
-      content="대한민국 교육부, 전국 시도교육청, 연구기관 및 해외 교육당국의 교육정책 자료를 한곳에서 열람하고 흐름을 정리하는 K-EPASS 교육정책 아카이브"
+      content="대한민국 교육부, 전국 16개 시도교육청, 연구기관 및 해외 11개국 교육정책을 실시간 지도·지식연결망·텔레메트리로 관제하는 K-EPASS 상황실"
     />
     <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       rel="stylesheet"
       href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-gov-dynamic-subset.min.css"
+    />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap"
     />
   </head>
   <body>

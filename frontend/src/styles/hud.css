@@ -1,0 +1,245 @@
+/* ==========================================================================
+   K-EPASS · J.A.R.V.I.S. Tactical HUD Primitives & Motion Layer (hud.css)
+   - 듀얼 테마(Daylight Lab / Obsidian Ops) 공통 전술 계기판 스타일
+   - WCAG 2.2.2 LIVE/PAUSE([data-motion="paused"]) & prefers-reduced-motion 완비
+   ========================================================================== */
+
+.hud-panel {
+  position: relative;
+  border: 1px solid var(--border-default);
+  background: var(--bg-hud-panel);
+  backdrop-filter: blur(16px) saturate(140%);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  box-shadow: var(--surface-highlight), var(--shadow-xs);
+}
+
+/* 미세 코너 레티클(절제된 전술 크롬) */
+.hud-corners::before,
+.hud-corners::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  width: 9px;
+  height: 9px;
+  border-color: var(--hud-line-strong);
+  border-style: solid;
+  z-index: 2;
+}
+.hud-corners::before {
+  top: -1px;
+  left: -1px;
+  border-width: 1.5px 0 0 1.5px;
+  border-top-left-radius: 4px;
+}
+.hud-corners::after {
+  bottom: -1px;
+  right: -1px;
+  border-width: 0 1.5px 1.5px 0;
+  border-bottom-right-radius: 4px;
+}
+
+.hud-scroll {
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+
+/* J.A.R.V.I.S. 코어 오비탈 회전 링 */
+@keyframes hud-orbit {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes hud-orbit-reverse {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes hud-pulse-ring {
+  0% {
+    transform: scale(0.86);
+    opacity: 0.72;
+  }
+  70% {
+    transform: scale(1.42);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.42);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hud-orbit-slow {
+    animation: hud-orbit 18s linear infinite;
+  }
+  .hud-orbit-fast {
+    animation: hud-orbit 2.8s linear infinite;
+  }
+  .hud-orbit-rev {
+    animation: hud-orbit-reverse 24s linear infinite;
+  }
+  .hud-pulse-ring {
+    animation: hud-pulse-ring 2.2s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  }
+}
+
+:root[data-motion="paused"] .hud-orbit-slow,
+:root[data-motion="paused"] .hud-orbit-fast,
+:root[data-motion="paused"] .hud-orbit-rev,
+:root[data-motion="paused"] .hud-pulse-ring,
+:root[data-motion="paused"] .hud-ticker-track {
+  animation-play-state: paused !important;
+}
+
+/* 하단 실시간 인텔 티커 */
+@keyframes hud-ticker-scroll {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.hud-ticker-viewport {
+  overflow: clip;
+  mask-image: linear-gradient(
+    to right,
+    transparent 0px,
+    #000 24px,
+    #000 calc(100% - 24px),
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0px,
+    #000 24px,
+    #000 calc(100% - 24px),
+    transparent 100%
+  );
+}
+
+.hud-ticker-track {
+  display: flex;
+  width: max-content;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hud-ticker-track {
+    animation: hud-ticker-scroll 54s linear infinite;
+  }
+}
+
+.hud-ticker-viewport:hover .hud-ticker-track,
+.hud-ticker-viewport:focus-within .hud-ticker-track,
+.hud-ticker-track[data-paused="true"] {
+  animation-play-state: paused;
+}
+
+/* 래디얼 HUD 진입 애니메이션 */
+@keyframes hud-radial-pop {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.74);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+.hud-radial-item {
+  transform: translate(-50%, -50%);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hud-radial-item {
+    animation: hud-radial-pop 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}
+
+/* Command Bar & Mode Transition Naming */
+.command-bar {
+  view-transition-name: command-bar;
+}
+
+.intel-ticker {
+  view-transition-name: intel-ticker;
+}
+
+/* OPS Center 3-Column Tactical Grid */
+.ops-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  min-block-size: calc(100dvh - var(--header-height) - var(--ticker-height) - 16px);
+}
+
+@media (min-width: 1280px) {
+  .ops-grid {
+    grid-template-columns: 304px minmax(0, 1fr) 348px;
+    block-size: calc(100dvh - var(--header-height) - var(--ticker-height));
+    min-block-size: 620px;
+    overflow: hidden;
+  }
+
+  .ops-grid[data-left="collapsed"][data-right="open"] {
+    grid-template-columns: 44px minmax(0, 1fr) 348px;
+  }
+
+  .ops-grid[data-left="open"][data-right="collapsed"] {
+    grid-template-columns: 304px minmax(0, 1fr) 44px;
+  }
+
+  .ops-grid[data-left="collapsed"][data-right="collapsed"] {
+    grid-template-columns: 44px minmax(0, 1fr) 44px;
+  }
+}
+
+@media (min-width: 1600px) {
+  .ops-grid[data-left="open"][data-right="open"] {
+    grid-template-columns: 326px minmax(0, 1fr) 374px;
+  }
+}
+
+/* 신규 수신 패킷 하이라이트 */
+@keyframes hud-incoming-flash {
+  0% {
+    box-shadow: 0 0 0 2px var(--accent), 0 0 18px var(--hud-glow);
+  }
+  100% {
+    box-shadow: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hud-incoming {
+    animation: hud-incoming-flash 1.6s ease-out 1;
+  }
+}
+
+/* 전술 라벨 스타일 */
+.hud-eyebrow {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.writing-vertical-rl {
+  writing-mode: vertical-rl;
+  text-orientation: mixed;
+}

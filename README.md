@@ -2,14 +2,15 @@
 
 ![K-EPASS · 교육정책 분석평가 지원시스템 Banner](./docs/assets/banner.svg)
 
-# K-EPASS · 교육정책 분석평가 지원시스템 (v3.0)
+# K-EPASS · 교육정책 분석평가 지원시스템 (v3.1)
 
-**대한민국 교육부 · 전국 16개 시도교육청 · 해외 11개국 · 국책연구·교육언론·입법·학술 42개 채널 실시간 수집 · 1차 공문서(HWPX/PDF) 파싱 · 비교분석 스튜디오 · 네이티브 HWPX/DOCX 보고서 · 로컬 AI/MCP 플랫폼**  
-*Korea Educational Policy Analysis & Support System (v3.0 · FTS5 · HWPX/PDF · Compare Studio · Watchlist · Opt-in Local AI & MCP · Zero API Key Default)*
+**J.A.R.V.I.S. 스타일 듀얼 테마 통합 상황실 · 60fps 대한민국 16시도/글로벌/3D 글로브 전략 지도 · 42개 채널 실시간 수집 · 1차 공문서(HWPX/PDF) 파싱 · 비교분석 스튜디오 · 네이티브 HWPX/DOCX 보고서 · 로컬 AI/MCP 플랫폼**  
+*Korea Educational Policy Analysis & Support System (v3.1 · Dual-Theme OPS Center · 60fps Tactical Map · FTS5 · HWPX/PDF · Compare Studio · Watchlist · Opt-in Local AI & MCP · Zero API Key Default)*
 
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-SSE_APScheduler-009688?style=flat-square&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 [![React](https://img.shields.io/badge/React-19_Vite_8_Tailwind_v4-20232A?style=flat-square&logo=react&logoColor=61DAFB)](https://react.dev/)
+[![Map](https://img.shields.io/badge/Tactical_Map-d3--geo_60fps_Offline-0EA5E9?style=flat-square)](./ARCHITECTURE.md)
 [![Engine](https://img.shields.io/badge/Engine-Zero_API_Key_Local-1D4ED8?style=flat-square)](./ARCHITECTURE.md)
 [![Channels](https://img.shields.io/badge/Channels-42_Sources_(5_Groups)-059669?style=flat-square)](./docs/SCRAPERS.md)
 [![CI](https://github.com/ll7098ll/k-epass/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ll7098ll/k-epass/actions/workflows/ci.yml)
@@ -27,26 +28,26 @@
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img src="./docs/assets/icons/f1.svg" width="32" align="left" hspace="10" alt="42개 채널 5대 데이터군 실시간 오토세이브" />
-      <strong>42개 채널 5대 데이터군 · 실시간 오토세이브</strong><br/><br/>
-      교육부·16개 시도교육청·해외 11개국 공식 보도자료(28)에 국책연구기관(4), 교육언론(4), 정책·입법(3), arXiv·해외학술(3)을 더해 총 42개 채널을 <code>APScheduler</code>로 주기 수집하고, SQLite WAL + <code>SSE(/api/stream)</code>로 대시보드에 즉시 반영합니다.
+      <img src="./docs/assets/icons/f1.svg" width="32" align="left" hspace="10" alt="듀얼 테마 통합 상황실 및 60fps 3시점 전략 지도" />
+      <strong>J.A.R.V.I.S. 듀얼 테마 상황실 &amp; 60fps 3시점 전략 지도</strong><br/><br/>
+      <code>DAYLIGHT LAB</code>(라이트 기본) ↔ <code>OBSIDIAN OPS</code>(다크) 홍채 전환을 지원하며, 외부 지도 키 없이 <code>d3-geo</code> + Canvas 2D로 <strong>대한민국 16시도(대구+군위·광주전남 통합 반영)</strong> · <strong>글로벌 평면</strong> · <strong>3D 회전 글로브</strong>, 래디얼 HUD, 42채널 LED 센서, 타임라인 리플레이를 60fps로 관제합니다.
     </td>
     <td width="50%" valign="top">
-      <img src="./docs/assets/icons/f2.svg" width="32" align="left" hspace="10" alt="Zero API Key 로컬 규칙 분류 및 키워드 마이닝" />
-      <strong>Zero API Key · FTS5 전문 검색 &amp; 1차 공문서(HWPX/PDF) 파싱</strong><br/><br/>
-      외부 AI API 키 없이 SQLite FTS5(<code>trigram</code>) 밀리초 전문 검색, 첨부 <code>.hwpx</code>/<code>.pdf</code> 공문서 텍스트·예산·마감일 자동 추출, 직교 분류(권역+실질 도메인) 및 0~100 복합 영향도 산출을 로컬에서 수행합니다.
+      <img src="./docs/assets/icons/f2.svg" width="32" align="left" hspace="10" alt="42개 채널 5대 데이터군 실시간 오토세이브 및 FTS5" />
+      <strong>42개 채널 오토세이브 · FTS5 &amp; 1차 공문서(HWPX/PDF) 파싱</strong><br/><br/>
+      교육부·16개 시도교육청·해외 11개국·국책연구·교육언론·입법·arXiv 총 42개 채널을 <code>APScheduler</code> + <code>SSE(/api/stream)</code>로 수집·매 채널 텔레메트리 송출하고, SQLite FTS5(<code>trigram</code>) 검색 및 첨부 <code>.hwpx</code>/<code>.pdf</code> 텍스트·예산·일정 추출을 Zero API Key로 수행합니다.
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
       <img src="./docs/assets/icons/f3.svg" width="32" align="left" hspace="10" alt="60fps 키워드 지식 연결망 스튜디오 및 6대 챕터 보고서" />
       <strong>비교분석 스튜디오 · 60fps 연결망 &amp; 네이티브 HWPX/DOCX</strong><br/><br/>
-      급상승 의제(Burst)·16개 시도 확산 히트맵·국내 vs 해외 대조·5단계 정책 생애주기·일정 캘린더·60fps 연결망(PNG 저장)을 제공하고, 보고서를 클릭 가능한 원문 인용과 함께 네이티브 <code>.hwpx</code>/<code>.docx</code> 공문서로 즉시 출력합니다.
+      급상승 의제(Burst)·16개 시도 확산 히트맵·국내 vs 해외 대조·5단계 정책 생애주기·일정 캘린더·60fps 연결망(PNG 저장)을 제공하고, 상황실 필터와 연동된 6대 챕터 보고서를 네이티브 <code>.hwpx</code>/<code>.docx</code> 공문서 및 A4 백지 인쇄로 즉시 출력합니다.
     </td>
     <td width="50%" valign="top">
-      <img src="./docs/assets/icons/f4.svg" width="32" align="left" hspace="10" alt="KRDS 디자인 시스템 · 3탭 통합 UX · 로컬 전용 보안" />
-      <strong>워크스페이스 · 워치리스트 알림 &amp; 선택형 로컬 AI · MCP</strong><br/><br/>
-      SQLite 스크랩 폴더·검토 메모, URL 딥링크, 키워드 워치리스트 알림(SSE·브라우저·Webhook·맞춤 RSS), 선택형 로컬 Ollama/LM Studio 연동 및 6개 도구 <strong>MCP 서버(<code>backend/mcp_server.py</code>)</strong>를 지원합니다.
+      <img src="./docs/assets/icons/f4.svg" width="32" align="left" hspace="10" alt="워크스페이스 · 워치리스트 · 선택형 로컬 AI 및 MCP" />
+      <strong>워크스페이스 · 워치리스트 · <code>⌘K</code> 콘솔 &amp; 선택형 로컬 AI · MCP</strong><br/><br/>
+      SQLite 스크랩 폴더·검토 메모, 카드/테이블/스플릿 3모드 피드, <code>⌘K</code> 슬래시 명령(<code>/focus</code>·<code>/map</code>·<code>/theme</code>·<code>/ask</code>), 워치리스트 경보(SSE·Webhook·맞춤 RSS), 선택형 로컬 Ollama 및 6도구 <strong>MCP 서버(<code>backend/mcp_server.py</code>)</strong>를 지원합니다.
     </td>
   </tr>
 </table>
@@ -63,7 +64,7 @@
 
 <br/>
 
-사용자가 **수집 제어 센터**에서 수동 수집을 실행하거나 `APScheduler` 자동수집 주기가 도래하면, FastAPI 백그라운드 파이프라인이 `ThreadPoolExecutor(max_workers=6)`로 활성화된 최대 42개 채널을 병렬 수집합니다. URL 정규화(`normalize_url`) 및 14일 동일 출처/제목 이중 중복 체크를 거친 뒤, `TranslationAgent`(해외 국가/기관 태깅)와 `ClassifierAgent`(12대 영역·학교급·영향도·원문 발췌·키워드 추출)를 통과해 SQLite WAL(`education_policy.db`)에 건별 커밋하며 `RealtimeEventBus`를 통해 SSE(`GET /api/stream`)로 대시보드에 즉시 푸시합니다. 상세 구조도와 시퀀스 다이어그램은 [**시스템 아키텍처 (ARCHITECTURE.md) ↗**](./ARCHITECTURE.md)에서 확인할 수 있습니다.
+사용자가 **수집 제어 센터**에서 수동 수집을 실행하거나 `APScheduler` 자동수집 주기가 도래하면, FastAPI 백그라운드 파이프라인이 `ThreadPoolExecutor(max_workers=6)`로 활성화된 최대 42개 채널을 병렬 수집하며 매 채널 완료마다 `collection_progress`(상태·응답지연·수집 건수) SSE 이벤트를 송출합니다. URL 정규화(`normalize_url`) 및 14일 동일 출처/제목 이중 중복 체크를 거친 뒤, `TranslationAgent`(해외 국가/기관 태깅)와 `ClassifierAgent`(12대 영역·학교급·영향도·원문 발췌·키워드 추출)를 통과해 SQLite WAL(`education_policy.db`)에 건별 커밋하며 `RealtimeEventBus`를 통해 SSE(`GET /api/stream`)로 상황실 지도 패킷·42채널 LED 매트릭스·실시간 전광판에 즉시 푸시합니다. 상세 구조도와 시퀀스 다이어그램은 [**시스템 아키텍처 (ARCHITECTURE.md) ↗**](./ARCHITECTURE.md)에서 확인할 수 있습니다.
 
 ---
 
@@ -102,7 +103,7 @@
 
 설치 없이 바로 체험하려면 **GitHub Pages 자동 갱신 대시보드**([https://ll7098ll.github.io/k-epass/](https://ll7098ll.github.io/k-epass/))에 접속하세요. `.github/workflows/collector.yml`이 30분 간격 상주 루프·자동 릴레이·매시 17분 워치독으로 42개 채널을 수집해 영속 **`data` 브랜치**(및 `actions/cache` 보조 백업)에 누적 DB와 정적 JSON을 저장하고, `.github/workflows/deploy-pages.yml`이 최신 스냅샷을 자동 배포합니다.
 
-로컬 PC에서 실시간 SSE 오토세이브·수동 수집·DB 영구 저장을 모두 사용하려면 아래 방법으로 실행하세요. 이 저장소에는 클론 직후 대시보드·지식 연결망·보고서를 바로 탐색할 수 있도록 **초기 샘플 SQLite 데이터베이스(`education_policy.db`, 정책 문서 426건 · 동향 보고서 16건)**가 포함되어 있습니다. 별도의 API 키 설정 없이 바로 실행됩니다.
+로컬 PC에서 실시간 SSE 오토세이브·수동 수집·DB 영구 저장을 모두 사용하려면 아래 방법으로 실행하세요. 이 저장소에는 클론 직후 통합 상황실 지도·지식 연결망·보고서를 바로 탐색할 수 있도록 **초기 샘플 SQLite 데이터베이스(`education_policy.db`, 정책 문서 426건 · 동향 보고서 16건)**가 포함되어 있습니다. 별도의 API 키 설정 없이 바로 실행됩니다.
 
 ### 방법 1. Windows 원클릭 실행 (권장)
 
@@ -145,15 +146,16 @@ npm run dev
 
 ---
 
-## 🖥️ 주요 화면 및 실무 기능
+## 🖥️ 주요 화면 및 실무 기능 (4대 작전 모듈)
 
-| 기능 영역 | 지원 내용 |
+| 작전 모듈 / 기능 영역 | 지원 내용 |
 | :--- | :--- |
-| **3탭 통합 워크스페이스 & `⌘K`** | `정책 목록` · `동향` · `보고서` 반응형 3탭(모바일 하단 3탭 `BottomMobileNav`) + 글로벌 `⌘K`/`Ctrl+K` 커맨드 팔레트 + View Transitions 전환 + URL 딥링크 |
-| **다차원 정책 피드 (`PolicyFeedView`)** | SQLite FTS5(`trigram`) 전문 검색 · 12대 분야 · 5대 문서유형 · 지역/해외 · 기간(7/30/90/365일) · 정렬 · 첨부 HWPX/PDF 1차 본문 보강 · SQLite 스크랩 폴더/검토 메모 · CSV(UTF-8 BOM) 내보내기 |
-| **동향 · 비교분석 스튜디오 (`InsightsView` · `CompareStudio`)** | 워드클라우드 ↔ 60fps HTML5 Canvas 지식 연결망(깊이 탐색·타임랩스·하이브리드 문서 노드·PNG 저장) + 급상승 의제(Burst)·16개 시도 확산 히트맵·국내 vs 해외 비교·5단계 정책 생애주기·일정 캘린더 |
+| **지휘 셸 · 듀얼 테마 & `⌘K` 콘솔** | `상황실(1)` · `정책 피드(2)` · `분석실(3)` · `보고서(4)` 4대 모듈(`CommandBar` · 모바일 4탭 `BottomMobileNav` · 하단 `LiveIntelTicker`), **`DAYLIGHT LAB` 라이트 기본 ↔ `OBSIDIAN OPS` 다크** 홍채 전환(`T`), `MOTION/PAUSED` 정지 스위치, 선택형 `SFX`, `⌘K` 슬래시 명령(`/focus`·`/map`·`/theme`·`/ask`), 원핸드 단축키(`1`–`4`, `M`, `T`, `[`, `]`, `F`, `Esc`) |
+| **1. 통합 상황실 (`OpsCenterView`)** | `d3-geo` + Canvas 2D **60fps 3시점 전략 지도**: **대한민국 16시도(기본, 대구+군위 통합 · 광주전남 통합 반영)** ↔ **글로벌 평면** ↔ **3D 회전 글로브**, 타깃 락온 5방향 **래디얼 HUD**(`피드`·`지식망`·`시도/해외비교`·`보고서`·`워치`), 타임라인 웨이브폼 & `REPLAY` 재생, 42채널 7×6 LED 센서 매트릭스(호버 레이저 핑), 접이식 좌/우 텔레메트리·인텔 도크 |
+| **2. 정책 피드 (`PolicyFeedView`)** | **카드 · 테이블 · 스플릿 리더** 3모드 전환, SQLite FTS5(`trigram`) 전문 검색, 12대 분야·5대 문서유형·지역/해외·기간(7/30/90/365일)·정렬, 첨부 HWPX/PDF 1차 본문 보강, SQLite 스크랩 폴더/검토 메모, CSV(UTF-8 BOM) 내보내기 |
+| **3. 심층 분석실 (`InsightsView` · `CompareStudio`)** | 워드클라우드 ↔ 60fps HTML5 Canvas 지식 연결망(깊이 탐색·타임랩스·하이브리드 문서 노드·PNG 저장) + 급상승 의제(Burst)·16개 시도 확산 히트맵·국내 vs 해외 비교·5단계 정책 생애주기·일정 캘린더 (상황실 타깃 락온 직행 점프 지원) |
+| **4. 공문서 보고서실 (`ReportsView`)** | `[상황실 현재 필터 불러오기]` 동기화, 테마·기간·스크랩 기반 6대 챕터(Ⅰ~Ⅵ) 보고서 생성, 클릭 가능한 원문 인용, 자동 목차(TOC), Markdown · 네이티브 `.hwpx`/`.docx` 내보내기, 다크모드용 `[용지 보기]` 토글 및 A4 인쇄 최적화(`print.css`) |
 | **수집 · 워치리스트 · 로컬 AI 모달** | `CollectModal`(5대 데이터군·`APScheduler` 주기·SSE 진행률·채널 헬스), `WatchModal`(키워드 알림 규칙·Webhook·맞춤 RSS 2.0), `AiAssistantModal`(선택형 로컬 Ollama/OpenAI 호환 요약·번역·인용 RAG) |
-| **공문서 동향 보고서 (`ReportsView`)** | 테마·기간·스크랩 기반 6대 챕터(Ⅰ~Ⅵ) 보고서 생성, 클릭 가능한 원문 인용, 자동 목차(TOC), Markdown · 네이티브 `.hwpx`/`.docx` 내보내기, A4 인쇄 최적화(`print.css`) |
 
 ---
 
@@ -181,34 +183,37 @@ k-epass/
 │  │  ├─ global_scraper.py                 # 해외 11개국·OECD·UNESCO 수집기
 │  │  ├─ extended_scrapers.py              # 14개 확장 채널 (연구·언론·입법·arXiv/학술)
 │  │  └─ open_api_scrapers.py              # 공공 Open API 연동 보조 수집기
-│  ├─ tests/                               # 백엔드 자동 단위·통합 테스트 (9파일 · 52건)
+│  ├─ tests/                               # 백엔드 자동 단위·통합 테스트 (9파일 · unittest 54건 + pytest 10건)
 │  ├─ database.py                          # SQLAlchemy ORM(10테이블), FTS5(trigram), SQLite WAL, 자동 마이그레이션
 │  ├─ event_bus.py                         # 스레드 안전 SSE 실시간 이벤트 브로드캐스터
-│  ├─ export_static_site.py                # GitHub Pages 정적 JSON 스냅샷 생성기 (Actions 연동)
+│  ├─ export_static_site.py                # GitHub Pages 정적 JSON 스냅샷 생성기 (region_metrics 포함)
 │  ├─ launcher.py                          # Windows 단독 실행파일(.exe) 진입점 (포트 자동 탐색·브라우저 오픈)
 │  ├─ main.py                              # 45개 REST/SSE API, APScheduler, 단일 포트 SPA 서빙
 │  ├─ mcp_server.py                        # 외부 AI 에이전트용 JSON-RPC 2.0 stdio MCP 서버 (6도구)
 │  └─ requirements.txt
-├─ frontend/                               # React 19 + Vite 8 + Tailwind v4 + Base UI
+├─ frontend/                               # React 19 + Vite 8 + Tailwind v4 + Base UI + d3-geo
 │  ├─ src/
 │  │  ├─ api/                              # 로컬 API 클라이언트(client.js) + 정적 Pages 어댑터(staticApi.js)
 │  │  ├─ constants/categories.js           # 12대 정책 분야·문서유형·지역·테마 상수
+│  │  ├─ data/geo/                         # 오프라인 전략 지도 자산 (kr-provinces-topo.json · geoRegistry.js)
+│  │  ├─ hooks/                            # useThemeMode, useMotionControl, useHudAudio, useAnimatedNumber
 │  │  ├─ lib/cn.js                         # clsx + tailwind-merge 클래스 유틸
 │  │  ├─ components/
+│  │  │  ├─ ops/                           # 통합 상황실 (OpsCenterView, TacticalMapStage, mapRenderer, RadialTargetHud, TimelineScrubber, TelemetryDock, ChannelHealthMatrix, IntelStreamDock)
 │  │  │  ├─ analytics/                     # InsightsView, CompareStudio, WordCloud, 60fps Canvas Graph 엔진(graph/)
 │  │  │  ├─ brand/                         # K-Beacon Prism 브랜드 CI (BrandLogo.jsx)
-│  │  │  ├─ feed/                          # PolicyFeedView, PolicyCard, PolicyDetailModal
-│  │  │  ├─ layout/                        # TopHeader, BottomMobileNav, CommandPalette(⌘K)
+│  │  │  ├─ feed/                          # PolicyFeedView(카드/테이블/스플릿), PolicyCard, PolicyDetailModal
+│  │  │  ├─ layout/                        # CommandBar, LiveIntelTicker, BottomMobileNav, CommandPalette(⌘K)
 │  │  │  ├─ panels/                        # CollectModal, WatchModal, AiAssistantModal, ReportsView, MarkdownViewer
 │  │  │  └─ ui/                            # Base UI + CVA 디자인 프리미티브 (Button, Dialog 등)
-│  │  ├─ styles/                           # tokens.css, graph.css, markdown.css, print.css
-│  │  └─ App.jsx                           # 전역 상태, SSE 구독, 3탭 라우팅, 워크스페이스·알림·AI 연동
+│  │  ├─ styles/                           # tokens.css(듀얼 OKLCH/OKLAB), hud.css, graph.css, markdown.css, print.css
+│  │  └─ App.jsx                           # 전역 상태, SSE 텔레메트리·지도 펄스 연동, 4대 작전 모듈, 단축키
 │  └─ package.json
 ├─ docs/                                   # 개발 문서 허브 및 시각화 자산
 │  ├─ assets/                              # K-Beacon Prism 배너, 아키텍처 워크플로, 기능 아이콘
 │  ├─ README.md                            # 전체 문서 목차 허브
-│  ├─ API.md                               # 45개 REST/SSE API 상세 명세서 (v3.0)
-│  ├─ USER_GUIDE.md                        # 실무 사용자 매뉴얼 및 FAQ
+│  ├─ API.md                               # 45개 REST/SSE API 상세 명세서 (v3.1)
+│  ├─ USER_GUIDE.md                        # 실무 사용자 매뉴얼 · 상황실/단축키 가이드 및 FAQ
 │  ├─ SCRAPERS.md                          # 42개 수집 채널(5대 데이터군) 및 확장 규약
 │  ├─ DEVELOPMENT.md                       # 로컬 개발·검증·확장 안내서
 │  ├─ DEPLOYMENT.md                        # 30분 상주 수집(data 브랜치)·단일 포트·Docker·Nginx 배포 가이드
@@ -228,11 +233,11 @@ k-epass/
 ## 📚 개발 문서 허브
 
 * 📖 [**전체 문서 목차 (docs/README.md)**](./docs/README.md) : K-EPASS 문서 체계 한눈에 보기
-* 🏛️ [**시스템 아키텍처 (ARCHITECTURE.md)**](./ARCHITECTURE.md) : Mermaid 시스템 구조도, 오토세이브·SSE 시퀀스, SQLite WAL 10개 테이블 + FTS5 스키마
-* 🧩 [**REST & SSE API 명세서 (docs/API.md)**](./docs/API.md) : v3.0 45개 엔드포인트, SSE 이벤트 포맷, 요청/응답 JSON 및 cURL 예시
-* 🧭 [**사용자 가이드 (docs/USER_GUIDE.md)**](./docs/USER_GUIDE.md) : 즉시 실행, 수집 제어 센터, 12대 분야 필터, 지식 연결망·비교분석 스튜디오, 6대 챕터 보고서·FAQ
+* 🏛️ [**시스템 아키텍처 (ARCHITECTURE.md)**](./ARCHITECTURE.md) : Mermaid 시스템 구조도, 60fps 전략 지도/SSE 시퀀스, SQLite WAL 10개 테이블 + FTS5 스키마
+* 🧩 [**REST & SSE API 명세서 (docs/API.md)**](./docs/API.md) : v3.1 45개 엔드포인트, 매 채널 SSE 이벤트 포맷, `region_metrics` 통계 JSON 및 cURL 예시
+* 🧭 [**사용자 가이드 (docs/USER_GUIDE.md)**](./docs/USER_GUIDE.md) : 통합 상황실 지도 관제, 듀얼 테마·단축키·`⌘K` 슬래시 콘솔, 3모드 피드, 지식 연결망·비교분석 스튜디오, 6대 챕터 보고서·FAQ
 * 🌐 [**42개 수집 채널 레퍼런스 (docs/SCRAPERS.md)**](./docs/SCRAPERS.md) : 5대 데이터군(보도자료·국책연구·교육언론·정책입법·해외학술) 수집 명세 및 확장 규약
-* 🛠️ [**개발 안내서 (docs/DEVELOPMENT.md)**](./docs/DEVELOPMENT.md) : 로컬 개발 환경, 52건 테스트·Oxlint·Vite 빌드 검증, 정적 스냅샷 검증, 수집기·키워드 엔진·UI 확장 절차
+* 🛠️ [**개발 안내서 (docs/DEVELOPMENT.md)**](./docs/DEVELOPMENT.md) : 로컬 개발 환경, 백엔드 테스트·Oxlint·Vite 빌드 검증, 정적 스냅샷 검증, 수집기·지도·키워드 엔진·UI 확장 절차
 * 🚢 [**배포 가이드 (docs/DEPLOYMENT.md)**](./docs/DEPLOYMENT.md) : GitHub Pages 30분 상주 수집(`data` 브랜치) 및 자동 스냅샷 배포, 단일 포트 운영, Docker 컨테이너, Nginx HTTPS + SSE 리버스 프록시 구성, SQLite WAL 백업
 * 🤖 [**로컬 MCP 서버 가이드 (docs/MCP_SERVER.md)**](./docs/MCP_SERVER.md) : 외부 AI 에이전트(Claude Desktop·Cursor·Antigravity)용 6개 도구 stdio MCP 서버 연동 가이드
 * 🤝 [**기여 가이드 (CONTRIBUTING.md)**](./CONTRIBUTING.md) · 🛡️ [**보안 정책 (SECURITY.md)**](./SECURITY.md) · 📜 [**행동 강령 (CODE_OF_CONDUCT.md)**](./CODE_OF_CONDUCT.md) · 📝 [**변경 이력 (CHANGELOG.md)**](./CHANGELOG.md)

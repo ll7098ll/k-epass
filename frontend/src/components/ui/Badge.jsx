@@ -38,7 +38,7 @@ export function Badge({ variant, size, className, style, children, ...props }) {
 
 /**
  * 12대 교육정책 분야용 OKLCH 자동 틴팅 배지
- * color-mix(in oklch, var(--cat-*) 12%, transparent)로 라이트/다크 모두 선명한 대비 유지
+ * color-mix(in oklab, var(--cat-*) 12%, transparent)로 라이트/다크 모두 선명한 대비 유지
  */
 export function CategoryBadge({ label, colorVar = 'var(--accent)', className, dot = true }) {
   return (
@@ -49,8 +49,8 @@ export function CategoryBadge({ label, colorVar = 'var(--accent)', className, do
       )}
       style={{
         color: colorVar,
-        backgroundColor: `color-mix(in oklch, ${colorVar} 11%, transparent)`,
-        border: `1px solid color-mix(in oklch, ${colorVar} 24%, transparent)`,
+        backgroundColor: `color-mix(in oklab, ${colorVar} 11%, transparent)`,
+        border: `1px solid color-mix(in oklab, ${colorVar} 24%, transparent)`,
       }}
     >
       {dot && (

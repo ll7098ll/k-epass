@@ -61,6 +61,7 @@ export default function ReportsView({
   onDeleteReport,
   bookmarksCount = 0,
   isGenerating = false,
+  activeOpsFilters = null,
 }) {
   const [theme, setTheme] = useState('전체 종합');
   const [daysAgo, setDaysAgo] = useState('');
@@ -72,6 +73,25 @@ export default function ReportsView({
   const [editTitle, setEditTitle] = useState('');
   const [editContent, setEditContent] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
+  const [paperPreview, setPaperPreview] = useState(false);
+
+  const syncFromOpsFilters = () => {
+    if (!activeOpsFilters) return;
+    setTheme(
+      activeOpsFilters.category && activeOpsFilters.category !== '전체'
+        ? activeOpsFilters.category
+        : '전체 종합'
+    );
+    setDocType(activeOpsFilters.docType || '전체');
+    setRegion(
+      activeOpsFilters.region &&
+        (activeOpsFilters.region.startsWith('해외') ||
+          activeOpsFilters.region.startsWith('국제기구'))
+        ? '해외'
+        : activeOpsFilters.region || '전체'
+    );
+    setDaysAgo(activeOpsFilters.daysAgo ? String(activeOpsFilters.daysAgo) : '');
+  };
 
   const isEditing = Boolean(selectedReport && editingReportId === selectedReport.id);
 
@@ -225,6 +245,22 @@ export default function ReportsView({
             </div>
           </div>
 
+          {activeOpsFilters &&
+            (activeOpsFilters.category !== '전체' ||
+              activeOpsFilters.docType !== '전체' ||
+              activeOpsFilters.region !== '전체' ||
+              activeOpsFilters.daysAgo) && (
+              <Button
+                variant="secondary"
+                size="xs"
+                className="w-full"
+                onClick={syncFromOpsFilters}
+              >
+                <Sparkles size={12} className="text-[var(--accent)]" />
+                <span>상황실 현재 필터 불러오기</span>
+              </Button>
+            )}
+
           <Button
             variant="primary"
             size="md"
@@ -311,7 +347,11 @@ export default function ReportsView({
       {/* 우측: 에디토리얼 공문서 열람 시트 */}
       <section
         aria-label="보고서 본문"
-        className="report-sheet rounded-[16px] border border-[var(--border-default)] bg-[var(--bg-surface)] px-5 py-6 sm:px-9 sm:py-8 shadow-[var(--shadow-sm)]"
+        data-theme={paperPreview ? 'light' : undefined}
+        className={cn(
+          'report-sheet rounded-[16px] border border-[var(--border-default)] bg-[var(--bg-surface)] px-5 py-6 sm:px-9 sm:py-8 shadow-[var(--shadow-sm)]',
+          paperPreview && 'bg-white text-[#141923]'
+        )}
       >
         {selectedReport ? (
           <>
@@ -341,6 +381,15 @@ export default function ReportsView({
               </div>
 
               <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                <Button
+                  variant={paperPreview ? 'active' : 'secondary'}
+                  size="sm"
+                  onClick={() => setPaperPreview((v) => !v)}
+                  title="A4 공문서 백지 미리보기 전환"
+                >
+                  <FileText size={13} />
+                  <span>{paperPreview ? '용지 ON' : '용지 보기'}</span>
+                </Button>
                 {onUpdateReport && !isEditing && (
                   <Button variant="secondary" size="sm" onClick={startEdit}>
                     <Edit3 size={13} />

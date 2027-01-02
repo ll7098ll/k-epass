@@ -64,7 +64,7 @@
   margin: 14px 0 16px 0;
   padding: 13px 16px;
   border-left: 3px solid var(--accent);
-  background-color: color-mix(in oklch, var(--accent-soft) 55%, var(--bg-canvas));
+  background-color: color-mix(in oklab, var(--accent-soft) 55%, var(--bg-canvas));
   border-radius: 0 var(--radius-md) var(--radius-md) 0;
   color: var(--text-secondary);
   font-size: 13.5px;

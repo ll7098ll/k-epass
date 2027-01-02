@@ -212,6 +212,24 @@ def export_static_snapshot(
         reg_counts = db.query(PolicyDocument.region, func.count(PolicyDocument.id)).group_by(PolicyDocument.region).all()
         regions = {reg or "기타": cnt for reg, cnt in reg_counts}
 
+        region_metrics: dict[str, dict[str, Any]] = {}
+        for d in docs:
+            rk = d.region or "기타"
+            entry = region_metrics.setdefault(
+                rk,
+                {"count": 0, "high_count": 0, "_score_sum": 0.0, "latest_at": None},
+            )
+            entry["count"] += 1
+            if (d.impact_level or "MEDIUM") == "HIGH":
+                entry["high_count"] += 1
+            entry["_score_sum"] += float(d.impact_score or 50.0)
+            pub_iso = d.published_at.isoformat() if d.published_at else None
+            if pub_iso and (entry["latest_at"] is None or pub_iso > entry["latest_at"]):
+                entry["latest_at"] = pub_iso
+        for rk, entry in region_metrics.items():
+            cnt = max(1, entry["count"])
+            entry["avg_impact"] = round(entry.pop("_score_sum") / cnt, 1)
+
         type_counts = db.query(PolicyDocument.doc_type, func.count(PolicyDocument.id)).group_by(PolicyDocument.doc_type).all()
         doc_types: dict[str, int] = {}
         for dtype, cnt in type_counts:
@@ -237,6 +255,7 @@ def export_static_snapshot(
             "available_school_levels": SCHOOL_LEVELS,
             "school_levels": school_levels,
             "regions": regions,
+            "region_metrics": region_metrics,
             "doc_types": doc_types,
             "total_channels": TOTAL_CHANNEL_COUNT,
             "autosave": {

@@ -41,9 +41,10 @@ export default function AiAssistantModal({
   onOpenPolicyById,
   onConfigChanged,
   onNotify,
+  initialQuestion = '',
 }) {
   const [tab, setTab] = useState('ask'); // 'ask' | 'settings' | 'mcp'
-  const [question, setQuestion] = useState('');
+  const [question, setQuestion] = useState(() => initialQuestion || '');
   const [asking, setAsking] = useState(false);
   const [qaHistory, setQaHistory] = useState([]);
 

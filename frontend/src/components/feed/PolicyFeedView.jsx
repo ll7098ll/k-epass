@@ -13,6 +13,11 @@ import {
   GraduationCap,
   Sparkles,
   ChevronDown,
+  LayoutList,
+  Table2,
+  Columns2,
+  ExternalLink,
+  Paperclip,
 } from 'lucide-react';
 import PolicyCard from './PolicyCard';
 import { Button } from '../ui/Button';
@@ -80,6 +85,8 @@ export default function PolicyFeedView({
   onExportCSV,
 }) {
   const [filterNow] = useState(() => Date.now());
+  const [viewMode, setViewMode] = useState('cards'); // 'cards' | 'table' | 'split'
+  const [splitDocId, setSplitDocId] = useState(null);
 
   const visibleDocuments = useMemo(() => {
     if (!onlyBookmarked) return documents;
@@ -404,6 +411,37 @@ export default function PolicyFeedView({
               </Button>
             )}
 
+            <div
+              role="group"
+              aria-label="보기 방식"
+              className="hidden sm:inline-flex items-center gap-0.5 rounded-[8px] border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-0.5"
+            >
+              {[
+                { id: 'cards', label: '카드', icon: LayoutList },
+                { id: 'table', label: '테이블', icon: Table2 },
+                { id: 'split', label: '스플릿', icon: Columns2 },
+              ].map((m) => {
+                const Icon = m.icon;
+                const active = viewMode === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setViewMode(m.id)}
+                    className={cn(
+                      'inline-flex h-7 items-center gap-1 rounded-[6px] px-2 text-[11px] font-semibold transition-colors',
+                      active
+                        ? 'bg-[var(--bg-surface)] text-[var(--accent)] shadow-[var(--shadow-xs)]'
+                        : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                    )}
+                  >
+                    <Icon size={12} />
+                    <span>{m.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
             <Button
               variant="secondary"
               size="sm"
@@ -446,7 +484,7 @@ export default function PolicyFeedView({
         )}
       </section>
 
-      {/* 2. 정책 카드 목록 / 스켈레톤 / 빈 상태 */}
+      {/* 2. 정책 목록 (카드 | 전술 테이블 | 스플릿 리더) / 스켈레톤 / 빈 상태 */}
       {!onlyBookmarked && loadingDocs ? (
         <PolicyCardSkeleton count={6} />
       ) : visibleDocuments.length === 0 ? (
@@ -492,6 +530,192 @@ export default function PolicyFeedView({
             </>
           )}
         </div>
+      ) : viewMode === 'table' ? (
+        <div className="hud-panel overflow-hidden rounded-[14px]">
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-left text-[12.5px]">
+              <thead>
+                <tr className="border-b border-[var(--border-default)] bg-[var(--bg-subtle)]/75 font-mono text-[10.5px] uppercase tracking-[0.05em] text-[var(--text-muted)]">
+                  <th className="py-2.5 pl-4 pr-2">구분</th>
+                  <th className="px-2 py-2.5">발행기관 · 지역</th>
+                  <th className="px-2 py-2.5">분야</th>
+                  <th className="px-2 py-2.5">정책 제목</th>
+                  <th className="px-2 py-2.5 text-right">발행일</th>
+                  <th className="py-2.5 pl-2 pr-4 text-center">저장</th>
+                </tr>
+              </thead>
+              <tbody>
+                {visibleDocuments.map((doc) => {
+                  const isSaved = bookmarks.some((b) => b.id === doc.id);
+                  const isHigh = doc.impact_level === 'HIGH';
+                  return (
+                    <tr
+                      key={doc.id}
+                      onClick={() => onOpenDetail(doc)}
+                      className="cursor-pointer border-b border-[var(--border-subtle)] transition-colors hover:bg-[var(--bg-hover)]/75"
+                    >
+                      <td className="py-2.5 pl-4 pr-2 whitespace-nowrap">
+                        {isHigh ? (
+                          <Badge variant="alert" size="xs">HIGH</Badge>
+                        ) : (
+                          <Badge variant="outline" size="xs">
+                            {DOC_TYPE_LABEL[doc.doc_type || 'press'] || '보도'}
+                          </Badge>
+                        )}
+                      </td>
+                      <td className="px-2 py-2.5 whitespace-nowrap">
+                        <div className="font-semibold text-[var(--text-primary)]">{doc.source_name}</div>
+                        <div className="font-mono text-[10.5px] text-[var(--text-muted)]">{doc.region}</div>
+                      </td>
+                      <td className="px-2 py-2.5 whitespace-nowrap text-[11.5px] font-medium text-[var(--text-secondary)]">
+                        {getCategoryLabel(doc.category)}
+                      </td>
+                      <td className="px-2 py-2.5 max-w-[440px]">
+                        <div className="line-clamp-1 font-semibold text-[var(--text-primary)]">
+                          {doc.translated_title || doc.title}
+                        </div>
+                      </td>
+                      <td className="px-2 py-2.5 text-right font-mono text-[11.5px] text-[var(--text-muted)] tabular-nums whitespace-nowrap">
+                        {doc.published_at ? String(doc.published_at).slice(0, 10) : '-'}
+                      </td>
+                      <td className="py-2.5 pl-2 pr-4 text-center">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleBookmark(doc);
+                          }}
+                          aria-label={isSaved ? '저장 해제' : '자료 저장'}
+                          className={cn(
+                            'inline-flex h-7 w-7 items-center justify-center rounded-[7px]',
+                            isSaved ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'text-[var(--text-dim)] hover:text-[var(--text-primary)]'
+                          )}
+                        >
+                          <Bookmark size={13.5} fill={isSaved ? 'currentColor' : 'none'} />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : viewMode === 'split' ? (
+        (() => {
+          const activeSplitDoc =
+            visibleDocuments.find((d) => d.id === splitDocId) || visibleDocuments[0];
+          const isSaved = activeSplitDoc && bookmarks.some((b) => b.id === activeSplitDoc.id);
+          return (
+            <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,44%)_minmax(0,56%)] items-start">
+              <div className="hud-panel hud-scroll flex max-h-[calc(100dvh-250px)] flex-col gap-1.5 rounded-[14px] p-2.5">
+                {visibleDocuments.map((doc) => {
+                  const selected = activeSplitDoc?.id === doc.id;
+                  return (
+                    <button
+                      key={doc.id}
+                      type="button"
+                      onClick={() => setSplitDocId(doc.id)}
+                      className={cn(
+                        'flex flex-col gap-1 rounded-[10px] border p-3 text-left transition-all',
+                        selected
+                          ? 'border-[var(--accent-border)] bg-[var(--accent-soft)]/70'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)]'
+                      )}
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-[var(--text-muted)] tabular-nums">
+                        <span className="truncate font-sans font-semibold text-[var(--accent)]">
+                          {doc.source_name}
+                        </span>
+                        <span className="shrink-0">
+                          {doc.published_at ? String(doc.published_at).slice(0, 10) : ''}
+                        </span>
+                      </div>
+                      <div className="line-clamp-2 text-[13px] font-bold text-[var(--text-primary)] leading-snug">
+                        {doc.translated_title || doc.title}
+                      </div>
+                      <div className="flex items-center gap-1.5 text-[10.5px] text-[var(--text-muted)]">
+                        <span>{getCategoryLabel(doc.category)}</span>
+                        <span>·</span>
+                        <span>{doc.region}</span>
+                        {doc.impact_level === 'HIGH' && (
+                          <Badge variant="alert" size="xs">HIGH</Badge>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {activeSplitDoc && (
+                <section className="hud-panel hud-corners lg:sticky lg:top-[calc(var(--header-height)+12px)] flex flex-col gap-3.5 rounded-[14px] p-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge variant="accent" size="sm">{activeSplitDoc.source_name}</Badge>
+                      <Badge variant="neutral" size="sm">{activeSplitDoc.region}</Badge>
+                      <Badge variant="outline" size="sm">
+                        {getCategoryLabel(activeSplitDoc.category)}
+                      </Badge>
+                      {activeSplitDoc.impact_level === 'HIGH' && (
+                        <Badge variant="alert" size="sm">주요 정책 (HIGH)</Badge>
+                      )}
+                    </div>
+                    <span className="font-mono text-[11.5px] text-[var(--text-muted)] tabular-nums">
+                      {activeSplitDoc.published_at ? String(activeSplitDoc.published_at).slice(0, 10) : ''}
+                    </span>
+                  </div>
+
+                  <h2 className="text-[18px] font-extrabold leading-snug text-[var(--text-primary)] text-balance-ko">
+                    {activeSplitDoc.translated_title || activeSplitDoc.title}
+                  </h2>
+
+                  {activeSplitDoc.summary_3lines && (
+                    <div className="rounded-[10px] border border-[var(--accent-border)] bg-[var(--accent-soft)]/50 p-3.5 text-[13px] leading-[1.68] text-[var(--text-primary)] whitespace-pre-line">
+                      {activeSplitDoc.summary_3lines}
+                    </div>
+                  )}
+
+                  <p className="max-h-[260px] overflow-y-auto text-[13.5px] leading-[1.72] text-[var(--text-secondary)] whitespace-pre-line">
+                    {activeSplitDoc.translated_content || activeSplitDoc.content || '본문 원문 링크에서 상세 내용을 확인하세요.'}
+                  </p>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Button variant="primary" size="sm" onClick={() => onOpenDetail(activeSplitDoc)}>
+                        상세 · 첨부 · 메모 열기
+                      </Button>
+                      <Button
+                        variant={isSaved ? 'active' : 'secondary'}
+                        size="sm"
+                        onClick={() => toggleBookmark(activeSplitDoc)}
+                      >
+                        <Bookmark size={13} fill={isSaved ? 'currentColor' : 'none'} />
+                        <span>{isSaved ? '저장됨' : '저장'}</span>
+                      </Button>
+                      {activeSplitDoc.attachment_url && (
+                        <Badge variant="outline" size="sm">
+                          <Paperclip size={11} />
+                          <span>첨부 공문서</span>
+                        </Badge>
+                      )}
+                    </div>
+                    {activeSplitDoc.url && (
+                      <a
+                        href={activeSplitDoc.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-[12px] font-semibold text-[var(--accent)] hover:underline"
+                      >
+                        <span>원문 바로가기</span>
+                        <ExternalLink size={12} />
+                      </a>
+                    )}
+                  </div>
+                </section>
+              )}
+            </div>
+          );
+        })()
       ) : (
         <div className="flex flex-col gap-2.5">
           {visibleDocuments.map((doc) => (

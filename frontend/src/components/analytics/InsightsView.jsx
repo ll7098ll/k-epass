@@ -81,13 +81,27 @@ export default function InsightsView({
   onFilterFeedByCategory,
   onFilterFeedByRegion,
   onFilterFeedByRegionCategory,
+  initialStudioTab = null,
+  initialVizMode = null,
+  initialPickedRegion = null,
 }) {
-  const [studioTab, setStudioTab] = useState('overview'); // 'overview' | 'regions' | 'global' | 'lifecycle' | 'calendar'
-  const [vizMode, setVizMode] = useState('wordcloud'); // 'wordcloud' | 'graph'
+  const [studioTab, setStudioTab] = useState(initialStudioTab || 'overview'); // 'overview' | 'regions' | 'global' | 'lifecycle' | 'calendar'
+  const [vizMode, setVizMode] = useState(initialVizMode || 'wordcloud'); // 'wordcloud' | 'graph'
   const [selectedKeyword, setSelectedKeyword] = useState(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState(null);
   const [showAllCategories, setShowAllCategories] = useState(false);
   const [hoveredBarIdx, setHoveredBarIdx] = useState(null);
+
+  const [prevInitTab, setPrevInitTab] = useState(initialStudioTab);
+  if (initialStudioTab && initialStudioTab !== prevInitTab) {
+    setPrevInitTab(initialStudioTab);
+    setStudioTab(initialStudioTab);
+  }
+  const [prevInitViz, setPrevInitViz] = useState(initialVizMode);
+  if (initialVizMode && initialVizMode !== prevInitViz) {
+    setPrevInitViz(initialVizMode);
+    setVizMode(initialVizMode);
+  }
 
   const scopeKey = `${searchQuery.trim()}|${selectedCategory}|${selectedDocType}|${selectedRegion}|${selectedSchoolLevel}|${selectedImpactLevel}|${selectedDaysAgo ?? ''}`;
   const [prevScopeKey, setPrevScopeKey] = useState(scopeKey);
@@ -527,6 +541,7 @@ export default function InsightsView({
         <CompareStudio
           mode={studioTab}
           selectedDaysAgo={selectedDaysAgo}
+          initialPickedRegion={initialPickedRegion}
           onOpenPolicyById={onOpenPolicyById}
           onFilterFeedByRegionCategory={onFilterFeedByRegionCategory}
         />

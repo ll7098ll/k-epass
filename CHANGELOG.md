@@ -6,6 +6,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [3.1.0] - 2027-01-02
+
+### Added
+- **J.A.R.V.I.S. 스타일 듀얼 테마 통합 상황실(OPS CENTER) UI/UX 전면 리디자인**
+  - **듀얼 테마 디자인 시스템 (`DAYLIGHT LAB` 기본 ↔ `OBSIDIAN OPS` 다크)**: `tokens.css`와 `hud.css`를 OKLCH/OKLAB(`color-mix(in oklab, ...)`) 기반으로 전면 개편하고, `index.html` zero-FOUC 인라인 부트스트랩과 View Transitions 홍채(Iris) 전환, 3단 테마 선택(`light` 기본 / `dark` / `system`, 단축키 `T`)을 구현.
+  - **4대 작전 모듈 셸 (`CommandBar.jsx`, `LiveIntelTicker.jsx`, `BottomMobileNav.jsx`)**: 기존 3탭을 **1. 상황실(`ops`, 기본)** · **2. 정책 피드(`feed`)** · **3. 분석실(`trends`)** · **4. 보고서(`reports`)** 4대 작전 모듈로 확장. 상단 지휘 바, 하단 실시간 인텔 전광판, 모바일 4탭 하단 내비게이션, URL 딥링크(`?view=&map=&region=`) 제공.
+  - **WCAG 2.2.2 모션 정지 & 선택형 HUD 사운드 (`useMotionControl.js`, `useHudAudio.js`, `useAnimatedNumber.js`)**: 상단 `MOTION/PAUSED` 스위치로 레이더·패킷·전광판을 즉시 일시정지할 수 있으며, Web Audio API 합성 효과음(`SFX`, 기본 OFF)과 A4 공문 인쇄(`print.css`) 시 HUD 자동 격리를 지원.
+- **60fps 오프라인 전략 지도 엔진 (`d3-geo` + `topojson-client` + `world-atlas` + HTML5 Canvas 2D, `components/ops/`)**
+  - **3시점 전략 지도 (`TacticalMapStage.jsx`, `mapRenderer.js`, `geoRegistry.js`)**: **대한민국 16개 시도 기본 관제 지도(`korea`)** ↔ **글로벌 전술 평면 지도(`world`)** ↔ **3D 회전 홀로그램 글로브(`globe`)** 실시간 전환(단축키 `M` / 지도 탭 / `⌘K /map`), 드래그 패닝·줌·`flyTo` 관성 카메라·자동 순찰(Auto-Patrol)·전체화면 홀로그램(`F`) 지원.
+  - **현행 행정구역 정밀 TopoJSON (`frontend/src/data/geo/kr-provinces-topo.json`)**: 250개 시군구 TopoJSON을 `topojson.mergeArcs()`로 위상 병합하여 **대구광역시 + 군위군 통합**(경북에서 분리) 및 **광주·전남 통합 권역**(내부 경계선 제거) 폴리곤을 정확히 반영. 외부 지도 API 키 없이 100% 오프라인·GitHub Pages 정적 모드 동작(`vendor-geo` 청크 분리).
+  - **전술 인터랙션 & 텔레메트리 도크**: 2-Pass 방향성 AABB 충돌회피 라벨, 레이더 스윕·대권항로 시그널 아크·이동 패킷, 지역 락온 시 5방향 원형 퀵액션 **래디얼 HUD(`RadialTargetHud.jsx`: 피드/지식망/시도·해외비교/보고서/워치)**, 하단 웨이브폼 & `REPLAY` 미션 재생(**`TimelineScrubber.jsx`**), 42채널 7×6 LED 센서 매트릭스(**`ChannelHealthMatrix.jsx`**, 호버 시 지도 레이저 핑), 좌/우 접이식 도크(**`TelemetryDock.jsx`**, **`IntelStreamDock.jsx`**, 단축키 `[`/`]`).
+- **기존 실무 뷰 업그레이드 & J.A.R.V.I.S. `⌘K` 슬래시 콘솔**
+  - **정책 피드 3모드 (`PolicyFeedView.jsx`)**: 기존 카드형 외에 고밀도 **테이블 뷰** 및 좌측 리스트 + 우측 인라인 원문 리더 **스플릿 뷰** 추가.
+  - **분석실 딥 점프 (`InsightsView.jsx`, `CompareStudio.jsx`)**: 상황실 타깃 락온에서 `지식망`·`시도비교`·`해외비교` 탭 및 선택 지역으로 즉시 이동 지원.
+  - **보고서실 상황실 동기화 & 용지 미리보기 (`ReportsView.jsx`)**: `[상황실 현재 필터 불러오기]` 버튼 및 다크 테마에서도 A4 백지 서식을 확인하는 `[용지 보기]` 토글 추가.
+  - **J.A.R.V.I.S. `⌘K` 콘솔 & 원핸드 단축키 (`CommandPalette.jsx`, `App.jsx`)**: `/focus <지역>`, `/map kr|world|globe`, `/theme light|dark|system`, `/ask <질문>` 슬래시 명령과 전역 단축키(`1`–`4`, `M`, `T`, `[`, `]`, `F`, `Esc`) 지원.
+- **백엔드 실시간 텔레메트리 확장 (`backend/main.py`, `backend/export_static_site.py`)**
+  - `GET /api/stream`의 `collection_progress` 이벤트를 매 채널 완료마다 송출하고 `doc_type`, `status`, `latency_ms`, `fetched_count` 필드를 추가해 42채널 LED 매트릭스 및 지도 펄스와 실시간 연동.
+  - `GET /api/stats` 및 GitHub Pages 정적 스냅샷 `stats.json`에 권역별 건수·`HIGH` 건수·평균 영향도·최신 시각을 담은 `region_metrics` 추가.
+  - `GET /api/documents` `limit` 상한을 `200` → `1000`으로 확대하여 상황실 지도 전체 코퍼스 집계의 정확도 확보.
+
+### Removed
+- `CommandBar.jsx`로 대체된 구버전 상단 헤더(`frontend/src/components/layout/TopHeader.jsx`) 제거.
+
+---
+
 ## [3.0.1] - 2026-12-18
 
 ### Fixed

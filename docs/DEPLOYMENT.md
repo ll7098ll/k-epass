@@ -28,8 +28,8 @@ K-EPASS 백엔드(`backend/main.py`)는 `frontend/dist`가 존재할 때 `/asset
   - **수동 제어**: Actions → *K-EPASS Auto Collector (30m)* → `Run workflow` (`once` = 지금 1회 수집, `loop` = 상주 수집 재시작). 완전히 멈추려면 해당 워크플로를 `Disable workflow` 하고 실행 중인 런을 `Cancel` 하세요(Cancel 시 릴레이도 중단).
 - **배포 워크플로**: `.github/workflows/deploy-pages.yml`
   - `main` 푸시, 수집기의 디스패치, 또는 수동 실행 시 `data` 브랜치의 최신 스냅샷(`public-data/*.json`)으로 프론트엔드를 빌드·배포합니다. (`data` 브랜치가 없으면 캐시/샘플 DB에서 내보내기로 폴백)
-  - `python backend/export_static_site.py --collect --refresh-report`가 42개 채널을 수집·분류하고 `frontend/public/data/*.json`(문서·통계·키워드 연결망·보고서·이력)을 생성합니다(수집기 내부에서 실행).
-  - 프론트엔드는 `VITE_STATIC_MODE=true` + `VITE_BASE_PATH=/k-epass/`로 빌드되며, `frontend/src/api/staticApi.js`가 정책 필터·검색·동적 키워드 연결망 재계산·브라우저 내 6대 챕터 보고서 생성까지 정적 스냅샷으로 처리합니다.
+  - `python backend/export_static_site.py --collect --refresh-report`가 42개 채널을 수집·분류하고 `frontend/public/data/*.json`(문서·통계 및 상황실 `region_metrics`·키워드 연결망·보고서·이력)을 생성합니다(수집기 내부에서 실행).
+  - 프론트엔드는 `VITE_STATIC_MODE=true` + `VITE_BASE_PATH=/k-epass/`로 빌드되며, 오프라인 TopoJSON 지리 자산(`vendor-geo` 청크)이 번들에 포함되어 별도 지도 API 키 없이 통합 상황실 3시점 전략 지도까지 동작합니다. `frontend/src/api/staticApi.js`가 정책 필터·검색·동적 키워드 연결망 재계산·브라우저 내 6대 챕터 보고서 생성까지 정적 스냅샷으로 처리합니다.
 - **로컬에서 정적 배포 빌드 테스트**:
   ```bash
   python backend/export_static_site.py

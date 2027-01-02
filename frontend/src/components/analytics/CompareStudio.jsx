@@ -29,6 +29,7 @@ const LIFECYCLE_COLORS = {
 export default function CompareStudio({
   mode = 'regions', // 'regions' | 'global' | 'lifecycle' | 'calendar'
   selectedDaysAgo = null,
+  initialPickedRegion = null,
   onOpenPolicyById,
   onFilterFeedByRegionCategory,
 }) {
@@ -36,7 +37,13 @@ export default function CompareStudio({
 
   // 1. 16개 시도 비교 상태
   const [regionData, setRegionData] = useState(null);
-  const [pickedRegions, setPickedRegions] = useState(['서울', '경기', '부산', '경북']);
+  const [pickedRegions, setPickedRegions] = useState(() => {
+    const base = ['서울', '경기', '부산', '경북'];
+    if (initialPickedRegion && COMPARE_REGION_POOL.includes(initialPickedRegion) && !base.includes(initialPickedRegion)) {
+      return [initialPickedRegion, ...base.slice(0, 3)];
+    }
+    return base;
+  });
   const [regionKeyword, setRegionKeyword] = useState('');
 
   // 2. 국내 vs 해외 비교 상태
@@ -208,7 +215,7 @@ export default function CompareStudio({
                             style={
                               cell.count > 0
                                 ? {
-                                    backgroundColor: `color-mix(in oklch, var(--accent) ${Math.round(
+                                    backgroundColor: `color-mix(in oklab, var(--accent) ${Math.round(
                                       intensity * 62
                                     )}%, var(--bg-canvas))`,
                                   }
