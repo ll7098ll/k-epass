@@ -13,6 +13,7 @@ export default defineConfig({
           groups: [
             { name: 'vendor-react', test: /node_modules[\\/](react|react-dom|scheduler)/ },
             { name: 'vendor-icons', test: /node_modules[\\/]lucide-react/ },
+            { name: 'vendor-geo', test: /node_modules[\\/](d3-geo|d3-array|topojson-client|world-atlas)|src[\\/]data[\\/]geo[\\/]kr-provinces-topo/ },
           ],
         },
       },

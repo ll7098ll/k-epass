@@ -175,10 +175,13 @@ export default function CompareStudio({
             <div className="pointer-events-auto flex h-8 items-center gap-1.5 rounded-[9px] border border-[var(--border-default)] bg-[var(--bg-glass-strong)] px-2.5 backdrop-blur-xl">
               <Search size={12} className="text-[var(--text-muted)]" />
               <input
+                id="compare-region-keyword"
+                name="region_keyword"
                 type="text"
                 value={regionKeyword}
                 onChange={(e) => setRegionKeyword(e.target.value)}
                 placeholder="의제 필터 (늘봄, AI...)"
+                aria-label="지역 의제 필터"
                 className="w-[130px] sm:w-[155px] bg-transparent text-[11.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
               />
               {regionKeyword && (
@@ -201,6 +204,7 @@ export default function CompareStudio({
               selectedRegions={pickedRegions}
               onSelectRegion={toggleRegionPick}
               calmMode={calmMode}
+              controlsClassName="top-14 right-3"
             />
           ) : (
             <div className="h-full overflow-auto pt-14 px-3.5 pb-6 bg-[var(--bg-canvas)]">
