@@ -41,10 +41,12 @@ export class GraphCanvasRenderer {
       focusTwoHop,
       maxEdgeWeight,
       dt,
+      time = 0,
+      ambientMotion = false,
     } = state;
 
     const lerpK = 1 - Math.exp(-Math.min(dt || 0.016, 0.05) * 13);
-    let needsMoreFrames = false;
+    let needsMoreFrames = Boolean(ambientMotion);
 
     // 1. 배경 채우기 + 미세 공간 닷 그리드
     ctx.save();
@@ -79,6 +81,7 @@ export class GraphCanvasRenderer {
     );
 
     const highlightedEdges = [];
+    const pulseEdges = [];
 
     // 3. 엣지 렌더링 (비강조 먼저 → 강조 나중에 그려 Z-Order 보장)
     for (let i = 0; i < links.length; i += 1) {
@@ -137,9 +140,18 @@ export class GraphCanvasRenderer {
       }
 
       if (vis.highlight > 0.45) {
-        highlightedEdges.push({ link, vis, isEdgeActive, touchesActiveNode });
+        highlightedEdges.push({ link, vis, isEdgeActive, touchesActiveNode, idx: i });
       } else {
         this._drawEdge(ctx, link, vis, maxEdgeWeight, settings, theme, camera.scale, false);
+        if (
+          ambientMotion &&
+          !hasFocus &&
+          link.edgeType !== 'mentions' &&
+          pulseEdges.length < 18 &&
+          (link.weight || 1) >= Math.max(2, maxEdgeWeight * 0.32)
+        ) {
+          pulseEdges.push({ link, vis, idx: i, strong: false });
+        }
       }
     }
 
@@ -156,6 +168,14 @@ export class GraphCanvasRenderer {
         camera.scale,
         item.isEdgeActive || item.touchesActiveNode
       );
+      if (ambientMotion && i < 20) {
+        pulseEdges.push({ link: item.link, vis: item.vis, idx: item.idx, strong: true });
+      }
+    }
+
+    // 3.5. 홀로그래픽 광자 데이터 패킷 (Traveling Edge Pulses)
+    if (ambientMotion && pulseEdges.length > 0) {
+      this._drawEdgePulses(ctx, pulseEdges, settings, theme, camera.scale, time);
     }
 
     // 4. 노드 렌더링 + 라벨 후보 수집
@@ -170,7 +190,7 @@ export class GraphCanvasRenderer {
       const isSearchHit = hasSearch && searchMatches.has(n.id);
 
       let targetAlpha = 0.94;
-      let targetGlow = n.is_bridge ? 0.25 : 0;
+      let targetGlow = n.is_bridge ? 0.34 : n.importance > 0.65 ? 0.22 : 0;
       let targetScale = 1.0;
 
       if (isPrimary) {
@@ -219,9 +239,9 @@ export class GraphCanvasRenderer {
       const radius = n.baseRadius * settings.nodeSizeScale * vis.scale;
 
       if (isPrimary || isOneHop || isSearchHit) {
-        focusedNodes.push({ n, vis, rgb, radius, isPrimary, isSearchHit });
+        focusedNodes.push({ n, vis, rgb, radius, isPrimary, isSearchHit, idx: i });
       } else {
-        this._drawNode(ctx, n, vis, rgb, radius, false, false, theme, camera.scale);
+        this._drawNode(ctx, n, vis, rgb, radius, false, false, theme, camera.scale, time, ambientMotion, i);
       }
 
       // 라벨 표시 우선순위 및 Text Fade Threshold 계산 (Obsidian 핵심 UX)
@@ -266,7 +286,10 @@ export class GraphCanvasRenderer {
         item.isPrimary,
         item.isSearchHit,
         theme,
-        camera.scale
+        camera.scale,
+        time,
+        ambientMotion,
+        item.idx
       );
     }
 
@@ -372,22 +395,119 @@ export class GraphCanvasRenderer {
     ctx.restore();
   }
 
-  _drawNode(ctx, n, vis, rgb, radius, isPrimary, isSearchHit, theme, cameraScale) {
-    if (vis.alpha <= 0.01) return;
-    const invS = 1 / Math.max(cameraScale, 0.45);
+  _drawEdgePulses(ctx, pulseEdges, settings, theme, cameraScale, time) {
+    const invScale = 1 / Math.max(cameraScale, 0.45);
+    const dotR = 2.1 * Math.min(invScale, 1.35);
+    const haloR = 5.5 * Math.min(invScale, 1.35);
 
     ctx.save();
-    // 1. 발광 오라 (Obsidian Glow)
+    for (let i = 0; i < pulseEdges.length; i += 1) {
+      const { link, idx, strong } = pulseEdges[i];
+      const s = link.source;
+      const t = link.target;
+      if (!s || !t) continue;
+
+      const speed = strong ? 0.34 : 0.19;
+      const phase = ((time * speed + (idx * 0.173) % 1) % 1 + 1) % 1;
+
+      let px;
+      let py;
+      if (settings.curvedLinks && link.edgeType !== 'mentions') {
+        const mx = (s.x + t.x) * 0.5;
+        const my = (s.y + t.y) * 0.5;
+        const dx = t.x - s.x;
+        const dy = t.y - s.y;
+        const dist = Math.hypot(dx, dy) || 1;
+        const curve = Math.min(24, dist * 0.1);
+        const cx = mx - (dy / dist) * curve;
+        const cy = my + (dx / dist) * curve;
+        const u = 1 - phase;
+        px = u * u * s.x + 2 * u * phase * cx + phase * phase * t.x;
+        py = u * u * s.y + 2 * u * phase * cy + phase * phase * t.y;
+      } else {
+        px = s.x + (t.x - s.x) * phase;
+        py = s.y + (t.y - s.y) * phase;
+      }
+
+      const fade = Math.sin(phase * Math.PI);
+      const alpha = (strong ? 0.92 : 0.55) * fade;
+      if (alpha <= 0.04) continue;
+
+      const grad = ctx.createRadialGradient(px, py, 0, px, py, haloR);
+      grad.addColorStop(0, rgba(theme.accentRgb, alpha * 0.72));
+      grad.addColorStop(1, rgba(theme.accentRgb, 0));
+      ctx.beginPath();
+      ctx.arc(px, py, haloR, 0, Math.PI * 2);
+      ctx.fillStyle = grad;
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(px, py, dotR, 0, Math.PI * 2);
+      ctx.fillStyle = rgba(theme.accentRgb, alpha);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  _drawNode(
+    ctx,
+    n,
+    vis,
+    rgb,
+    radius,
+    isPrimary,
+    isSearchHit,
+    theme,
+    cameraScale,
+    time = 0,
+    ambientMotion = false,
+    idx = 0
+  ) {
+    if (vis.alpha <= 0.01) return;
+    const invS = 1 / Math.max(cameraScale, 0.45);
+    const breathe = ambientMotion ? 0.85 + 0.15 * Math.sin(time * 1.9 + idx * 0.7) : 1;
+
+    ctx.save();
+    // 1. 발광 오라 (Tactical Cyan/Semantic Glow)
     if (vis.glow > 0.05) {
       const glowRgb = isSearchHit ? theme.searchMatchRgb : rgb;
-      const outerR = radius + (isPrimary ? 9 : 6) * Math.min(invS, 1.35);
-      const grad = ctx.createRadialGradient(n.x, n.y, radius * 0.4, n.x, n.y, outerR);
-      grad.addColorStop(0, rgba(glowRgb, 0.36 * vis.glow * vis.alpha));
+      const outerR = radius + (isPrimary ? 11 : 7) * Math.min(invS, 1.35);
+      const grad = ctx.createRadialGradient(n.x, n.y, radius * 0.35, n.x, n.y, outerR);
+      grad.addColorStop(0, rgba(glowRgb, 0.4 * vis.glow * vis.alpha * breathe));
       grad.addColorStop(1, rgba(glowRgb, 0));
       ctx.beginPath();
       ctx.arc(n.x, n.y, outerR, 0, Math.PI * 2);
       ctx.fillStyle = grad;
       ctx.fill();
+    }
+
+    // 1.5. 회전 타겟 락온 레티클 (선택/호버 주 노드 전용)
+    if (isPrimary && vis.alpha > 0.5) {
+      const reticleR = radius + 6.5 * Math.min(invS, 1.35);
+      const angle = ambientMotion ? time * 0.65 : 0.35;
+      ctx.save();
+      ctx.translate(n.x, n.y);
+      ctx.rotate(angle);
+      ctx.beginPath();
+      ctx.arc(0, 0, reticleR, 0, Math.PI * 2);
+      ctx.setLineDash([5 * Math.min(invS, 1.3), 4 * Math.min(invS, 1.3)]);
+      ctx.lineWidth = 1.25 * Math.min(invS, 1.35);
+      ctx.strokeStyle = rgba(theme.accentRgb, 0.82);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      // 4방위 정밀 틱 마크
+      const tickIn = reticleR + 1.5 * Math.min(invS, 1.3);
+      const tickOut = reticleR + 4.8 * Math.min(invS, 1.3);
+      ctx.beginPath();
+      for (let k = 0; k < 4; k += 1) {
+        const a = (k * Math.PI) / 2;
+        ctx.moveTo(Math.cos(a) * tickIn, Math.sin(a) * tickIn);
+        ctx.lineTo(Math.cos(a) * tickOut, Math.sin(a) * tickOut);
+      }
+      ctx.strokeStyle = rgba(theme.accentRgb, 0.9);
+      ctx.lineWidth = 1.3 * Math.min(invS, 1.3);
+      ctx.stroke();
+      ctx.restore();
     }
 
     // 2. 노드 본체 (키워드: 원형 / 정책 문서: 다이아몬드)

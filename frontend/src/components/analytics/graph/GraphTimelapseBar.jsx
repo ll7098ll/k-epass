@@ -24,7 +24,7 @@ export default function GraphTimelapseBar({
     <div
       role="region"
       aria-label="연결망 시간순 성장 타임랩스"
-      className="absolute inset-x-3 bottom-3 z-20 flex items-center gap-3 rounded-[13px] border border-[var(--border-strong)] bg-[var(--bg-glass)] px-3 py-2 backdrop-blur-xl shadow-[var(--shadow-md)]"
+      className="absolute inset-x-3 bottom-[70px] md:bottom-3 z-20 flex items-center gap-3 rounded-[13px] border border-[var(--border-strong)] bg-[var(--bg-glass)] px-3 py-2 backdrop-blur-xl shadow-[var(--shadow-md)]"
     >
       <div className="inline-flex shrink-0 items-center gap-1">
         <Button

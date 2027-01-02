@@ -12,6 +12,7 @@ import {
   FileText,
   Pin,
   Download,
+  Clock,
 } from 'lucide-react';
 import {
   DEFAULT_GRAPH_SETTINGS,
@@ -31,7 +32,8 @@ import { cn } from '../../lib/cn';
 
 export default function KeywordNetworkGraph({
   network,
-  theme = 'light',
+  theme = 'dark',
+  calmMode = false,
   selectedKeyword = null,
   selectedEdge = null,
   activeCluster = null,
@@ -46,6 +48,7 @@ export default function KeywordNetworkGraph({
   onClearSelection,
   onOpenPolicyById,
   compact = false,
+  hideTopLeftSearch = false,
   fullscreenInspector = null,
 }) {
   const containerRef = useRef(null);
@@ -194,12 +197,18 @@ export default function KeywordNetworkGraph({
   const settingsRef = useRef(settings);
   const modelRef = useRef(graphModel);
   const searchMatchesRef = useRef(searchMatches);
+  const calmModeRef = useRef(calmMode);
 
   useEffect(() => {
     settingsRef.current = { ...settings, showDocNodes: effectiveShowDocNodes };
     modelRef.current = graphModel;
     searchMatchesRef.current = searchMatches;
   }, [settings, effectiveShowDocNodes, graphModel, searchMatches]);
+
+  useEffect(() => {
+    calmModeRef.current = calmMode;
+    rafWakeRef.current();
+  }, [calmMode]);
 
   useEffect(() => {
     if (!timelapseOpen || !timelapsePlaying || allTimelineDates.length <= 1) return undefined;
@@ -392,8 +401,13 @@ export default function KeywordNetworkGraph({
       return { oneHop, twoHop };
     };
 
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
     const frame = (now) => {
       rafId = null;
+      if (document.visibilityState === 'hidden') return;
       const dt = Math.min((now - lastTime) / 1000, 0.05);
       lastTime = now;
 
@@ -404,6 +418,7 @@ export default function KeywordNetworkGraph({
 
       const simMoved = sim.step();
       const camMoved = cam.update(dt);
+      const ambientMotion = !calmModeRef.current && !prefersReducedMotion;
 
       const ctx = canvas.getContext('2d');
       let visualMoving = false;
@@ -427,6 +442,8 @@ export default function KeywordNetworkGraph({
           focusTwoHop: twoHop,
           maxEdgeWeight: modelRef.current.maxEdgeWeight || 1,
           dt,
+          time: now * 0.001,
+          ambientMotion,
         });
       }
 
@@ -436,11 +453,16 @@ export default function KeywordNetworkGraph({
     };
 
     const wake = () => {
-      if (rafId === null) {
+      if (rafId === null && document.visibilityState !== 'hidden') {
         lastTime = performance.now();
         rafId = window.requestAnimationFrame(frame);
       }
     };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') wake();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
     rafWakeRef.current = wake;
     resizeCanvas();
@@ -475,6 +497,7 @@ export default function KeywordNetworkGraph({
     return () => {
       if (rafId !== null) window.cancelAnimationFrame(rafId);
       rafWakeRef.current = () => {};
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       ro.disconnect();
       canvas.removeEventListener('wheel', onWheel);
     };
@@ -870,120 +893,139 @@ export default function KeywordNetworkGraph({
           />
 
           {/* 좌상단 검색 & 로컬 그래프 컨트롤 */}
-          <div className="absolute top-3 left-3 z-12 flex flex-wrap items-center gap-1.5 max-w-[calc(100%-210px)]">
-            {showExpandedControls && (
-              <div
-                className={cn(
-                  'inline-flex h-8 items-center gap-1.5 rounded-[9px] px-2.5',
-                  'border bg-[var(--bg-glass)] backdrop-blur-md shadow-[var(--shadow-xs)] transition-all',
-                  searchText
-                    ? 'border-[var(--accent)] ring-2 ring-[var(--accent-ring)]'
-                    : 'border-[var(--border-default)] focus-within:border-[var(--accent)] focus-within:ring-2 focus-within:ring-[var(--accent-ring)]'
-                )}
-              >
-                <Search size={12.5} className="shrink-0 text-[var(--text-muted)]" />
-                <input
-                  ref={searchInputRef}
-                  type="text"
-                  value={searchText}
-                  onChange={(e) => setSearchText(e.target.value)}
-                  onKeyDown={handleSearchKeyDown}
-                  placeholder="노드 검색 (/)"
-                  aria-label="그래프 내 키워드 검색"
-                  className="w-[116px] sm:w-[132px] bg-transparent text-[11.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
-                />
-                {searchText && (
-                  <>
-                    <span className="rounded-full bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--accent)] tabular-nums">
-                      {searchMatches.size}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setSearchText('')}
-                      aria-label="검색어 지우기"
-                      className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                    >
-                      <X size={11} />
-                    </button>
-                  </>
-                )}
-              </div>
-            )}
-
-            {(selectedKeyword || effectiveLocalMode) && (
-              <div
-                className={cn(
-                  'inline-flex h-8 items-center gap-1 rounded-[9px] p-0.5 border backdrop-blur-md shadow-[var(--shadow-xs)]',
-                  effectiveLocalMode
-                    ? 'border-[var(--accent)] bg-[color-mix(in_oklch,var(--bg-surface)_90%,var(--accent-soft))]'
-                    : 'border-[var(--border-default)] bg-[var(--bg-glass)]'
-                )}
-              >
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!effectiveLocalMode && selectedKeyword) setLocalCenterId(selectedKeyword);
-                    setLocalMode((v) => !v);
-                  }}
-                  title="선택 키워드 중심 로컬 그래프 전환 (L)"
+          {(!hideTopLeftSearch || selectedKeyword || effectiveLocalMode) && (
+            <div
+              className={cn(
+                'absolute z-12 flex flex-wrap items-center gap-1.5 max-w-[calc(100%-220px)]',
+                hideTopLeftSearch ? 'top-14 left-3' : 'top-3 left-3'
+              )}
+            >
+              {showExpandedControls && !hideTopLeftSearch && (
+                <div
                   className={cn(
-                    'inline-flex h-6.5 items-center gap-1.5 rounded-[7px] px-2 text-[11.5px] font-semibold whitespace-nowrap transition-colors',
-                    effectiveLocalMode ? 'text-[var(--accent)] font-bold' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    'inline-flex h-8 items-center gap-1.5 rounded-[9px] px-2.5',
+                    'border bg-[var(--bg-glass)] backdrop-blur-md shadow-[var(--shadow-xs)] transition-all',
+                    searchText
+                      ? 'border-[var(--accent)] ring-2 ring-[var(--accent-ring)]'
+                      : 'border-[var(--border-default)] focus-within:border-[var(--accent)] focus-within:ring-2 focus-within:ring-[var(--accent-ring)]'
                   )}
                 >
-                  <GitBranch size={12} />
-                  <span>{effectiveLocalMode ? `로컬: #${effectiveLocalCenterId}` : '로컬 그래프'}</span>
-                </button>
-                {effectiveLocalMode && (
-                  <div
-                    role="group"
-                    aria-label="탐색 깊이"
-                    className="inline-flex items-center gap-0.5 border-l border-[var(--border-default)] pl-1"
-                  >
-                    {[1, 2, 3].map((d) => (
+                  <Search size={12.5} className="shrink-0 text-[var(--text-muted)]" />
+                  <input
+                    ref={searchInputRef}
+                    type="text"
+                    value={searchText}
+                    onChange={(e) => setSearchText(e.target.value)}
+                    onKeyDown={handleSearchKeyDown}
+                    placeholder="노드 검색 (/)"
+                    aria-label="그래프 내 키워드 검색"
+                    className="w-[116px] sm:w-[132px] bg-transparent text-[11.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
+                  />
+                  {searchText && (
+                    <>
+                      <span className="rounded-full bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--accent)] tabular-nums">
+                        {searchMatches.size}
+                      </span>
                       <button
-                        key={d}
                         type="button"
-                        onClick={() => setLocalDepth(d)}
-                        className={cn(
-                          'h-6 rounded-[5px] px-1.5 text-[10.5px] font-semibold transition-colors',
-                          localDepth === d
-                            ? 'bg-[var(--accent)] text-white'
-                            : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                        )}
+                        onClick={() => setSearchText('')}
+                        aria-label="검색어 지우기"
+                        className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                       >
-                        {d}홉
+                        <X size={11} />
                       </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
+                    </>
+                  )}
+                </div>
+              )}
+
+              {(selectedKeyword || effectiveLocalMode) && (
+                <div
+                  className={cn(
+                    'inline-flex h-7.5 items-center gap-1 rounded-[8px] p-0.5 border backdrop-blur-md shadow-[var(--shadow-xs)]',
+                    effectiveLocalMode
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                      : 'border-[var(--border-default)] bg-[var(--bg-glass-strong)]'
+                  )}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!effectiveLocalMode && selectedKeyword) setLocalCenterId(selectedKeyword);
+                      setLocalMode((v) => !v);
+                    }}
+                    title="선택 키워드 중심 로컬 그래프 전환 (L)"
+                    className={cn(
+                      'inline-flex h-6 items-center gap-1.5 rounded-[6px] px-2 text-[11px] font-semibold whitespace-nowrap transition-colors',
+                      effectiveLocalMode ? 'text-[var(--accent)] font-bold' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    )}
+                  >
+                    <GitBranch size={11.5} />
+                    <span>{effectiveLocalMode ? `#${effectiveLocalCenterId}` : '로컬'}</span>
+                  </button>
+                  {effectiveLocalMode && (
+                    <div
+                      role="group"
+                      aria-label="탐색 깊이"
+                      className="inline-flex items-center gap-0.5 border-l border-[var(--border-default)] pl-1"
+                    >
+                      {[1, 2, 3].map((d) => (
+                        <button
+                          key={d}
+                          type="button"
+                          onClick={() => setLocalDepth(d)}
+                          className={cn(
+                            'h-5.5 rounded-[5px] px-1.5 font-mono text-[10px] font-semibold transition-colors',
+                            localDepth === d
+                              ? 'bg-[var(--accent)] text-[var(--text-inverse)]'
+                              : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                          )}
+                        >
+                          {d}H
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* 우상단 프로스티드 컨트롤 바 */}
-          <div className="absolute top-3 right-3 z-12 inline-flex items-center gap-0.5 rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-glass)] p-1 backdrop-blur-md shadow-[var(--shadow-xs)]">
+          <div className="absolute top-3 right-3 z-12 inline-flex items-center gap-0.5 rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-glass-strong)] p-1 backdrop-blur-xl shadow-[var(--shadow-sm)]">
             <AppTooltip content="확대">
-              <Button variant="ghost" size="iconXs" onClick={() => handleZoomButton(1.28)} aria-label="확대">
-                <ZoomIn size={14} />
+              <Button variant="ghost" size="iconXs" className="hidden sm:inline-flex" onClick={() => handleZoomButton(1.28)} aria-label="확대">
+                <ZoomIn size={13.5} />
               </Button>
             </AppTooltip>
             <AppTooltip content="축소">
-              <Button variant="ghost" size="iconXs" onClick={() => handleZoomButton(1 / 1.28)} aria-label="축소">
-                <ZoomOut size={14} />
+              <Button variant="ghost" size="iconXs" className="hidden sm:inline-flex" onClick={() => handleZoomButton(1 / 1.28)} aria-label="축소">
+                <ZoomOut size={13.5} />
               </Button>
             </AppTooltip>
-            <AppTooltip content="전체 화면 맞춤" shortcut="F">
+            <AppTooltip content="화면 맞춤" shortcut="F">
               <Button variant="ghost" size="iconXs" onClick={handleFitView} aria-label="전체 화면 맞춤">
                 <Crosshair size={13.5} />
               </Button>
             </AppTooltip>
-            <AppTooltip content="PNG 이미지로 저장">
-              <Button variant="ghost" size="iconXs" onClick={handleExportPng} aria-label="그래프 PNG 저장">
+            {allTimelineDates.length >= 2 && (
+              <AppTooltip content="시간순 타임랩스 재생">
+                <Button
+                  variant={timelapseOpen ? 'active' : 'ghost'}
+                  size="iconXs"
+                  onClick={() => (timelapseOpen ? handleCloseTimelapse() : handleOpenTimelapse())}
+                  aria-label="타임랩스 재생"
+                >
+                  <Clock size={13.5} />
+                </Button>
+              </AppTooltip>
+            )}
+            <AppTooltip content="PNG 저장">
+              <Button variant="ghost" size="iconXs" className="hidden sm:inline-flex" onClick={handleExportPng} aria-label="그래프 PNG 저장">
                 <Download size={13.5} />
               </Button>
             </AppTooltip>
-            <AppTooltip content={isFullscreen ? '전체화면 종료' : '전체화면 스튜디오'} shortcut="ESC">
+            <AppTooltip content={isFullscreen ? '전체화면 종료' : '전체화면'} shortcut="ESC">
               <Button
                 variant="ghost"
                 size="iconXs"
@@ -1123,11 +1165,11 @@ export default function KeywordNetworkGraph({
               onClose={handleCloseTimelapse}
             />
           ) : (
-            <div className="pointer-events-none absolute bottom-2.5 left-3 z-8 inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--border-subtle)] bg-[var(--bg-glass)] px-2.5 py-1 text-[10.5px] text-[var(--text-muted)] backdrop-blur-md">
+            <div className="pointer-events-none absolute bottom-[70px] md:bottom-2.5 left-3 z-8 inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--border-subtle)] bg-[var(--bg-glass)] px-2.5 py-1 text-[10.5px] text-[var(--text-muted)] backdrop-blur-md">
               <span className="tabular-nums font-medium">
                 노드 {graphModel.nodes.length} · 연결 {graphModel.edges.length}
               </span>
-              <span className="opacity-40">·</span>
+              <span className="hidden sm:inline opacity-40">·</span>
               <span className="hidden sm:inline">드래그: 이동 · 휠: 확대 · 더블클릭: 로컬 그래프</span>
             </div>
           )}

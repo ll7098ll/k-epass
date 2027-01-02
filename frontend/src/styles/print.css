@@ -1,6 +1,6 @@
 /* ==========================================================================
    K-EPASS · A4 정형 공문서 보고서 인쇄 규격 (print.css)
-   - 대시보드 UI 크롬 및 다크모드/글래스 효과와 100% 독립 격리
+   - 다크 상황실 HUD 크롬과 100% 독립 격리, 인쇄 시 공식 백지 공문서 출력
    ========================================================================== */
 
 @media print {
@@ -10,7 +10,10 @@
   }
 
   html,
-  body {
+  body,
+  #root {
+    height: auto !important;
+    overflow: visible !important;
     background: #ffffff !important;
     color: #17191c !important;
     font-size: 10.5pt !important;
@@ -20,9 +23,9 @@
   }
 
   .top-header,
-  .command-bar,
-  .intel-ticker,
-  .ops-dock,
+  .hud-header,
+  .hud-rail,
+  .hud-ticker,
   .bottom-mobile-nav,
   .scroll-top-btn,
   .reports-sidebar,
@@ -33,25 +36,23 @@
     display: none !important;
   }
 
-  .app-main {
-    margin-top: 0 !important;
-    padding: 0 !important;
-  }
-
-  .workspace-container {
-    padding: 0 !important;
-    max-width: 100% !important;
-    gap: 0 !important;
-  }
-
+  .app-main,
+  .workspace-container,
   .reports-layout {
     display: block !important;
+    height: auto !important;
+    overflow: visible !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    max-width: 100% !important;
   }
 
   .report-sheet {
     border: none !important;
     box-shadow: none !important;
     padding: 0 !important;
+    height: auto !important;
+    overflow: visible !important;
     background: #ffffff !important;
     border-radius: 0 !important;
   }
@@ -130,4 +131,3 @@
     display: none !important;
   }
 }
-

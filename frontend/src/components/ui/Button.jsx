@@ -7,19 +7,17 @@ const buttonVariants = cva(
     'inline-flex items-center justify-center gap-1.5 whitespace-nowrap font-medium',
     'transition-[background-color,border-color,color,box-shadow,transform] duration-150',
     'select-none cursor-pointer disabled:pointer-events-none disabled:opacity-45',
-    'active:scale-[0.985] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]',
+    'active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]',
   ].join(' '),
   {
     variants: {
       variant: {
         primary: [
-          'bg-[var(--accent)] text-white border border-[var(--accent)]',
-          'shadow-[inset_0_1px_0_rgba(255,255,255,0.2),var(--shadow-xs)]',
-          'hover:bg-[var(--accent-hover)] hover:border-[var(--accent-hover)]',
+          'bg-[var(--accent)] text-[var(--text-inverse)] font-semibold border border-[var(--accent)]',
+          'shadow-[var(--shadow-xs)] hover:bg-[var(--accent-hover)] hover:border-[var(--accent-hover)]',
         ].join(' '),
         secondary: [
           'bg-[var(--bg-surface)] text-[var(--text-secondary)] border border-[var(--border-default)]',
-          'shadow-[var(--shadow-xs)]',
           'hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]',
         ].join(' '),
         subtle: [
@@ -28,29 +26,29 @@ const buttonVariants = cva(
         ].join(' '),
         ghost: [
           'bg-transparent text-[var(--text-secondary)] border border-transparent',
-          'hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]',
+          'hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]',
         ].join(' '),
         active: [
           'bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent-border)] font-semibold',
-          'hover:bg-[color-mix(in_oklch,var(--accent-soft)_75%,var(--accent)_15%)]',
+          'hover:bg-[color-mix(in_oklch,var(--accent-soft)_75%,var(--accent)_18%)]',
         ].join(' '),
         danger: [
           'bg-[var(--bg-surface)] text-[var(--status-alert)] border border-[var(--border-default)]',
           'hover:bg-[var(--status-alert-soft)] hover:border-[var(--status-alert)]',
         ].join(' '),
         dangerSolid: [
-          'bg-[var(--status-alert)] text-white border border-[var(--status-alert)]',
+          'bg-[var(--status-alert)] text-white border border-[var(--status-alert)] font-semibold',
           'hover:opacity-90',
         ].join(' '),
       },
       size: {
         xs: 'h-7 px-2.5 text-[11.5px] rounded-[7px]',
-        sm: 'h-8 px-3 text-[12.5px] rounded-[9px]',
-        md: 'h-9 px-3.5 text-[13px] rounded-[10px]',
-        lg: 'h-10 px-4 text-[13.5px] rounded-[11px]',
+        sm: 'h-8 px-3 text-[12px] rounded-[8px]',
+        md: 'h-9 px-3.5 text-[12.5px] rounded-[9px]',
+        lg: 'h-10 px-4 text-[13px] rounded-[10px]',
         iconXs: 'h-7 w-7 p-0 rounded-[7px]',
-        iconSm: 'h-8 w-8 p-0 rounded-[9px]',
-        icon: 'h-9 w-9 p-0 rounded-[10px]',
+        iconSm: 'h-8 w-8 p-0 rounded-[8px]',
+        icon: 'h-9 w-9 p-0 rounded-[9px]',
       },
     },
     defaultVariants: {

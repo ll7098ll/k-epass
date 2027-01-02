@@ -196,7 +196,7 @@
 
 .markdown-report-content .md-doc-cite:hover {
   background-color: var(--accent);
-  color: #ffffff;
+  color: var(--text-inverse);
 }
 
 .markdown-report-content .md-doc-cite-static {

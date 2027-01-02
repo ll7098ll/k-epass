@@ -1,22 +1,22 @@
 import React from 'react';
-import { Radar, List, Network, FileText } from 'lucide-react';
+import { Radar, Activity, Map, FileText, Search } from 'lucide-react';
 import { cn } from '../../lib/cn';
 
 const ITEMS = [
-  { id: 'ops', label: '상황실', icon: Radar },
-  { id: 'feed', label: '피드', icon: List },
-  { id: 'trends', label: '분석실', icon: Network },
-  { id: 'reports', label: '보고서', icon: FileText },
+  { id: 'command', label: '관제', icon: Radar },
+  { id: 'feed', label: '피드', icon: Activity },
+  { id: 'intel', label: '공간', icon: Map },
+  { id: 'reports', label: '보고', icon: FileText },
 ];
 
-export default function BottomMobileNav({ activeView, setActiveView }) {
+export default function BottomMobileNav({ activeView, setActiveView, onOpenCommand }) {
   return (
     <nav
-      aria-label="하단 메뉴"
+      aria-label="모바일 관제 독"
       className={cn(
-        'bottom-mobile-nav fixed inset-x-0 bottom-0 z-[110] flex md:hidden items-center justify-around',
-        'h-[calc(60px+env(safe-area-inset-bottom))] pb-[env(safe-area-inset-bottom)] px-1.5',
-        'bg-[var(--bg-hud)] backdrop-blur-xl border-t border-[var(--border-default)]'
+        'bottom-mobile-nav fixed inset-x-3 bottom-3 z-[110] flex md:hidden items-center justify-around',
+        'h-[54px] rounded-[16px] px-1.5',
+        'hud-panel bg-[var(--bg-glass-strong)] border-[var(--border-strong)] shadow-[var(--shadow-md)]'
       )}
     >
       {ITEMS.map((item) => {
@@ -30,17 +30,27 @@ export default function BottomMobileNav({ activeView, setActiveView }) {
             aria-label={item.label}
             aria-current={isActive ? 'page' : undefined}
             className={cn(
-              'relative flex flex-1 flex-col items-center justify-center gap-1 h-12 rounded-[10px] transition-all duration-150 mx-1',
+              'relative flex flex-1 flex-col items-center justify-center gap-0.5 h-10 rounded-[11px] transition-colors',
               isActive
-                ? 'text-[var(--accent)] font-bold bg-[var(--accent-soft)] border border-[var(--accent-border)]'
-                : 'text-[var(--text-muted)] font-medium border border-transparent'
+                ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-bold'
+                : 'text-[var(--text-muted)] font-medium'
             )}
           >
-            <Icon size={17} strokeWidth={isActive ? 2.25 : 1.8} />
-            <span className="text-[10.5px] leading-none">{item.label}</span>
+            <Icon size={17} strokeWidth={isActive ? 2.2 : 1.75} />
+            <span className="text-[10px] leading-none">{item.label}</span>
           </button>
         );
       })}
+      {onOpenCommand && (
+        <button
+          type="button"
+          onClick={onOpenCommand}
+          aria-label="빠른 명령 열기"
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[11px] border border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)] ml-1"
+        >
+          <Search size={16} />
+        </button>
+      )}
     </nav>
   );
 }

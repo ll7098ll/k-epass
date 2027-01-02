@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import {
-  Bot,
   Send,
   Settings2,
   X,
@@ -17,13 +16,15 @@ import { Button } from '../ui/Button';
 import { Badge } from '../ui/Badge';
 import { AppSelect } from '../ui/Select';
 import { AppSwitch } from '../ui/Controls';
+import { AppTooltip } from '../ui/Tooltip';
+import OrbitalRing from '../hud/OrbitalRing';
 import { apiFetch, IS_STATIC_MODE } from '../../api/client';
 import { cn } from '../../lib/cn';
 
 const PROVIDER_OPTIONS = [
-  { value: 'none', label: '사용 안 함 (Zero API Key 순수 사실 모드)' },
-  { value: 'ollama', label: 'Ollama 로컬 서버 (127.0.0.1:11434)' },
-  { value: 'openai_compat', label: 'LM Studio / OpenAI 호환 로컬 서버' },
+  { value: 'none', label: 'Zero AI 순수 사실 모드' },
+  { value: 'ollama', label: 'Ollama (127.0.0.1:11434)' },
+  { value: 'openai_compat', label: 'LM Studio / OpenAI 호환' },
 ];
 
 const MCP_SNIPPET = `{
@@ -35,20 +36,28 @@ const MCP_SNIPPET = `{
   }
 }`;
 
+const SAMPLE_QUESTIONS = [
+  'AI 디지털교과서 최신 교육부·시도교육청 정책 정리',
+  '늘봄학교와 유보통합 추진 동향',
+  '수능 및 대입 개편 주요 정책 근거 요약',
+];
+
+/**
+ * Policy AI Core & MCP Command Terminal (Option A Tactical HUD)
+ * - 상단 회전 AI 코어 링 (질의 중 가속) + 설정/MCP는 우측 2개 미니 아이콘으로 수납
+ */
 export default function AiAssistantModal({
   isOpen,
   onClose,
   onOpenPolicyById,
   onConfigChanged,
   onNotify,
-  initialQuestion = '',
 }) {
-  const [tab, setTab] = useState('ask'); // 'ask' | 'settings' | 'mcp'
-  const [question, setQuestion] = useState(() => initialQuestion || '');
+  const [tab, setTab] = useState('ask');
+  const [question, setQuestion] = useState('');
   const [asking, setAsking] = useState(false);
   const [qaHistory, setQaHistory] = useState([]);
 
-  // 로컬 AI 설정 상태
   const [provider, setProvider] = useState('none');
   const [baseUrl, setBaseUrl] = useState('http://127.0.0.1:11434');
   const [modelName, setModelName] = useState('qwen2.5:7b');
@@ -156,130 +165,127 @@ export default function AiAssistantModal({
     } catch {}
   };
 
-  const SAMPLE_QUESTIONS = [
-    'AI 디지털교과서 관련 최신 교육부·시도교육청 정책 정리해줘',
-    '늘봄학교와 유보통합 추진 동향은?',
-    '수능 및 대입 개편 주요 정책을 근거와 함께 알려줘',
-  ];
-
   return (
     <AppDialog
       open={isOpen}
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
-      maxWidthClass="max-w-[680px]"
-      ariaLabel="정책 어시스턴트 및 로컬 AI · MCP 설정"
+      maxWidthClass="max-w-[640px]"
+      ariaLabel="정책 AI 코어 & MCP 터미널"
     >
-      {/* 헤더 */}
-      <div className="flex items-center justify-between gap-3 border-b border-[var(--border-default)] px-5 py-4">
-        <div className="flex items-center gap-2.5">
-          <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-[var(--accent-soft)] text-[var(--accent)]">
-            <Bot size={16} />
-          </span>
-          <div>
-            <h2 className="text-[15.5px] font-bold text-[var(--text-primary)] leading-tight">
-              정책 인텔리전스 어시스턴트 · 로컬 AI & MCP
-            </h2>
-            <p className="text-[11.5px] text-[var(--text-muted)]">
-              근거 문서([#ID]) 인용 기반 Q&A · 선택형 Ollama/LM Studio · K-EPASS Local MCP Server
-            </p>
+      {/* 헤더: 회전 AI 코어 링 + 미니 아이콘 탭 */}
+      <div className="flex items-center justify-between gap-2 border-b border-[var(--border-default)] bg-[var(--bg-void)]/75 px-4 py-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <OrbitalRing size={32} active={asking} />
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <span className="hud-mono-label text-[var(--accent)]">K-EPASS AI CORE</span>
+              <Badge
+                variant={enabled && !strictMode && provider !== 'none' ? 'ok' : 'neutral'}
+                size="xs"
+                className="font-mono"
+              >
+                {strictMode
+                  ? 'FACT ONLY'
+                  : enabled && provider !== 'none'
+                    ? modelName
+                    : 'ZERO AI'}
+              </Badge>
+            </div>
           </div>
         </div>
-        <Button variant="ghost" size="iconSm" onClick={onClose} aria-label="닫기">
-          <X size={17} />
-        </Button>
-      </div>
 
-      {/* 탭 */}
-      <div className="flex items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-5 py-2.5">
-        <div className="inline-flex items-center gap-1 rounded-[9px] border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-0.5">
-          {[
-            { id: 'ask', label: '정책 Q&A', icon: Sparkles },
-            { id: 'settings', label: '로컬 AI 설정', icon: Settings2 },
-            { id: 'mcp', label: 'MCP 서버 연동', icon: Terminal },
-          ].map((t) => {
-            const Icon = t.icon;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setTab(t.id)}
-                className={cn(
-                  'inline-flex h-7.5 items-center gap-1.5 rounded-[7px] px-3 text-[12px] font-medium transition-all',
-                  tab === t.id
-                    ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] font-semibold shadow-[var(--shadow-xs)]'
-                    : 'text-[var(--text-secondary)]'
-                )}
-              >
-                <Icon size={12.5} />
-                <span>{t.label}</span>
-              </button>
-            );
-          })}
+        <div className="flex items-center gap-1">
+          <AppTooltip content="정책 Q&A 터미널">
+            <Button
+              variant={tab === 'ask' ? 'active' : 'ghost'}
+              size="iconXs"
+              onClick={() => setTab('ask')}
+              aria-label="정책 Q&A"
+            >
+              <Sparkles size={13.5} />
+            </Button>
+          </AppTooltip>
+          <AppTooltip content="로컬 AI 설정">
+            <Button
+              variant={tab === 'settings' ? 'active' : 'ghost'}
+              size="iconXs"
+              onClick={() => setTab('settings')}
+              aria-label="로컬 AI 설정"
+            >
+              <Settings2 size={13.5} />
+            </Button>
+          </AppTooltip>
+          <AppTooltip content="MCP 서버 연동">
+            <Button
+              variant={tab === 'mcp' ? 'active' : 'ghost'}
+              size="iconXs"
+              onClick={() => setTab('mcp')}
+              aria-label="MCP 연동"
+            >
+              <Terminal size={13.5} />
+            </Button>
+          </AppTooltip>
+          <Button variant="ghost" size="iconXs" onClick={onClose} aria-label="닫기">
+            <X size={15} />
+          </Button>
         </div>
-
-        <Badge variant={enabled && !strictMode && provider !== 'none' ? 'ok' : 'neutral'} size="xs">
-          {strictMode
-            ? '순수 사실 모드 (Strict)'
-            : enabled && provider !== 'none'
-              ? `${provider} (${modelName})`
-              : 'Zero AI 사실 추출'}
-        </Badge>
       </div>
 
       {/* 본문 */}
-      <div className="max-h-[480px] overflow-y-auto px-5 py-4 flex flex-col gap-4">
+      <div className="max-h-[490px] overflow-y-auto p-4 flex flex-col gap-3.5">
         {tab === 'ask' && (
           <>
             <form onSubmit={handleAsk} className="flex items-center gap-2">
               <input
                 type="text"
+                autoFocus
                 value={question}
                 onChange={(e) => setQuestion(e.target.value)}
-                placeholder="수집된 42개 채널 정책 DB를 바탕으로 질문하세요..."
-                className="h-10 flex-1 rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-3.5 text-[13px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                placeholder="42개 채널 정책 DB 근거 질의..."
+                className="h-9.5 flex-1 rounded-[9px] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-3.5 text-[12.5px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
               />
-              <Button type="submit" variant="primary" size="md" disabled={asking || question.trim().length < 2}>
-                <Send size={13.5} />
-                <span>{asking ? '분석 중...' : '질문'}</span>
+              <Button type="submit" variant="primary" size="sm" disabled={asking || question.trim().length < 2}>
+                <Send size={13} />
+                <span>{asking ? '분석 중' : '질의'}</span>
               </Button>
             </form>
 
             {qaHistory.length === 0 ? (
-              <div className="rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-4 flex flex-col gap-2">
-                <span className="text-[12px] font-bold text-[var(--text-secondary)]">예시 질문</span>
-                <div className="flex flex-col gap-1.5">
-                  {SAMPLE_QUESTIONS.map((sq) => (
-                    <button
-                      key={sq}
-                      type="button"
-                      onClick={() => setQuestion(sq)}
-                      className="rounded-[8px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-left text-[12.5px] text-[var(--text-primary)] hover:border-[var(--accent-border)]"
-                    >
-                      {sq}
-                    </button>
-                  ))}
-                </div>
+              <div className="flex flex-col gap-1.5">
+                <span className="hud-mono-label text-[var(--text-dim)]">QUICK QUERIES</span>
+                {SAMPLE_QUESTIONS.map((sq) => (
+                  <button
+                    key={sq}
+                    type="button"
+                    onClick={() => setQuestion(sq)}
+                    className="hud-row rounded-[9px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/75 px-3 py-2 text-left text-[12px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  >
+                    {sq}
+                  </button>
+                ))}
               </div>
             ) : (
-              <div className="flex flex-col gap-3">
+              <div className="flex flex-col gap-2.5">
                 {qaHistory.map((item, idx) => (
                   <div
                     key={idx}
-                    className="rounded-[12px] border border-[var(--border-default)] bg-[var(--bg-canvas)] p-4 flex flex-col gap-2.5"
+                    className="rounded-[11px] border border-[var(--border-default)] bg-[var(--bg-canvas)]/85 p-3.5 flex flex-col gap-2"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[13px] font-bold text-[var(--text-primary)]">Q. {item.question}</span>
-                      <Badge variant={item.mode === 'local_llm' ? 'accent' : 'ok'} size="xs">
-                        {item.mode === 'local_llm' ? `로컬 AI · ${item.provider}` : '100% 원문 사실 추출'}
+                      <span className="text-[12.5px] font-bold text-[var(--text-primary)]">
+                        {item.question}
+                      </span>
+                      <Badge variant={item.mode === 'local_llm' ? 'accent' : 'ok'} size="xs" className="font-mono">
+                        {item.mode === 'local_llm' ? item.provider : 'FACT'}
                       </Badge>
                     </div>
                     <div className="whitespace-pre-wrap text-[12.5px] leading-[1.7] text-[var(--text-secondary)]">
                       {item.answer}
                     </div>
                     {Array.isArray(item.citations) && item.citations.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5 border-t border-[var(--border-subtle)] pt-2">
+                      <div className="flex flex-wrap gap-1 border-t border-[var(--border-subtle)] pt-2">
                         {item.citations.map((c) => (
                           <button
                             key={c.id}
@@ -288,10 +294,10 @@ export default function AiAssistantModal({
                               onClose();
                               if (onOpenPolicyById) onOpenPolicyById(c.id);
                             }}
-                            className="inline-flex items-center gap-1 rounded-full border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--accent)] hover:bg-[var(--accent-soft)]"
+                            className="inline-flex items-center gap-1 rounded-[6px] border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--text-inverse)] transition-colors"
                           >
-                            <span>[#{c.id}]</span>
-                            <span className="max-w-[180px] truncate">{c.source_name} · {c.title}</span>
+                            <span className="font-mono">#{c.id}</span>
+                            <span className="max-w-[160px] truncate">{c.title}</span>
                           </button>
                         ))}
                       </div>
@@ -304,67 +310,53 @@ export default function AiAssistantModal({
         )}
 
         {tab === 'settings' && (
-          <div className="flex flex-col gap-3.5">
-            <div className="flex items-center justify-between rounded-[11px] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-4 py-3">
-              <div>
-                <div className="flex items-center gap-1.5 text-[13px] font-bold text-[var(--text-primary)]">
-                  <ShieldCheck size={14} className="text-[var(--status-ok)]" />
-                  <span>순수 사실 모드 (Zero AI Strict Mode)</span>
-                </div>
-                <p className="text-[11.5px] text-[var(--text-muted)]">
-                  켜두면 모든 AI 호출을 차단하고 100% 원문 발췌·통계만 표시합니다.
-                </p>
+          <div className="flex flex-col gap-3">
+            <div className="flex items-center justify-between rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-3.5 py-2.5">
+              <div className="flex items-center gap-2 text-[12.5px] font-semibold text-[var(--text-primary)]">
+                <ShieldCheck size={14} className="text-[var(--signal)]" />
+                <span>순수 사실 모드 (Zero AI Strict)</span>
               </div>
-              <AppSwitch checked={strictMode} onCheckedChange={setStrictMode} ariaLabel="순수 사실 모드" />
+              <AppSwitch checked={strictMode} onCheckedChange={setStrictMode} ariaLabel="순수 사실 모드" size="sm" />
             </div>
 
             {!IS_STATIC_MODE && (
               <>
-                <div className="flex flex-col gap-1.5">
-                  <span className="text-[12px] font-bold text-[var(--text-secondary)]">로컬 AI 프로바이더</span>
-                  <AppSelect
-                    value={provider}
-                    onValueChange={(v) => {
-                      setProvider(v);
-                      if (v === 'ollama') setBaseUrl('http://127.0.0.1:11434');
-                      else if (v === 'openai_compat') setBaseUrl('http://127.0.0.1:1234/v1');
-                      if (v === 'none') setEnabled(false);
-                    }}
-                    options={PROVIDER_OPTIONS}
-                    ariaLabel="로컬 AI 프로바이더"
-                    fullWidth
-                  />
-                </div>
+                <AppSelect
+                  value={provider}
+                  onValueChange={(v) => {
+                    setProvider(v);
+                    if (v === 'ollama') setBaseUrl('http://127.0.0.1:11434');
+                    else if (v === 'openai_compat') setBaseUrl('http://127.0.0.1:1234/v1');
+                    if (v === 'none') setEnabled(false);
+                  }}
+                  options={PROVIDER_OPTIONS}
+                  ariaLabel="로컬 AI 프로바이더"
+                  fullWidth
+                />
 
                 {provider !== 'none' && (
                   <>
-                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                      <div className="flex flex-col gap-1">
-                        <span className="text-[11.5px] font-bold text-[var(--text-secondary)]">로컬 서버 주소</span>
-                        <input
-                          type="text"
-                          value={baseUrl}
-                          onChange={(e) => setBaseUrl(e.target.value)}
-                          className="h-9 rounded-[9px] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-3 text-[12.5px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
-                        />
-                      </div>
-                      <div className="flex flex-col gap-1">
-                        <span className="text-[11.5px] font-bold text-[var(--text-secondary)]">모델명</span>
-                        <input
-                          type="text"
-                          value={modelName}
-                          onChange={(e) => setModelName(e.target.value)}
-                          placeholder="qwen2.5:7b 또는 exaone3.5"
-                          className="h-9 rounded-[9px] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-3 text-[12.5px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
-                        />
-                      </div>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <input
+                        type="text"
+                        value={baseUrl}
+                        onChange={(e) => setBaseUrl(e.target.value)}
+                        placeholder="http://127.0.0.1:11434"
+                        className="h-8.5 rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-3 font-mono text-[11.5px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                      />
+                      <input
+                        type="text"
+                        value={modelName}
+                        onChange={(e) => setModelName(e.target.value)}
+                        placeholder="qwen2.5:7b"
+                        className="h-8.5 rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-3 font-mono text-[11.5px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                      />
                     </div>
-
-                    <div className="flex items-center justify-between rounded-[11px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 py-2.5">
-                      <span className="text-[12.5px] font-semibold text-[var(--text-primary)]">
-                        로컬 AI 번역 · 4요소 요약 · RAG 활성화
+                    <div className="flex items-center justify-between rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-2">
+                      <span className="text-[12px] font-semibold text-[var(--text-primary)]">
+                        로컬 AI 번역 · 요약 · RAG 활성
                       </span>
-                      <AppSwitch checked={enabled} onCheckedChange={setEnabled} ariaLabel="로컬 AI 활성화" />
+                      <AppSwitch checked={enabled} onCheckedChange={setEnabled} ariaLabel="로컬 AI 활성" size="sm" />
                     </div>
                   </>
                 )}
@@ -372,29 +364,29 @@ export default function AiAssistantModal({
                 {testResult && (
                   <div
                     className={cn(
-                      'rounded-[10px] border px-3.5 py-2.5 text-[12px] flex items-center gap-2',
+                      'rounded-[9px] border px-3 py-2 text-[11.5px] flex items-center gap-2',
                       testResult.connected
-                        ? 'border-[var(--status-ok)]/40 bg-[var(--status-ok)]/10 text-[var(--text-primary)]'
-                        : 'border-[var(--status-alert)]/40 bg-[var(--status-alert)]/10 text-[var(--text-primary)]'
+                        ? 'border-[var(--signal)]/40 bg-[var(--signal-soft)] text-[var(--text-primary)]'
+                        : 'border-[var(--status-alert)]/40 bg-[var(--status-alert-soft)] text-[var(--text-primary)]'
                     )}
                   >
                     {testResult.connected ? (
-                      <CheckCircle2 size={14} className="text-[var(--status-ok)] shrink-0" />
+                      <CheckCircle2 size={13.5} className="text-[var(--signal)] shrink-0" />
                     ) : (
-                      <AlertCircle size={14} className="text-[var(--status-alert)] shrink-0" />
+                      <AlertCircle size={13.5} className="text-[var(--status-alert)] shrink-0" />
                     )}
                     <span>{testResult.message}</span>
                   </div>
                 )}
 
-                <div className="flex items-center justify-end gap-2 pt-1">
+                <div className="flex justify-end gap-2">
                   {provider !== 'none' && (
-                    <Button variant="secondary" size="sm" onClick={handleTest} disabled={testing}>
-                      {testing ? '연결 점검 중...' : '연결 테스트'}
+                    <Button variant="secondary" size="xs" onClick={handleTest} disabled={testing}>
+                      {testing ? '점검 중' : '연결 테스트'}
                     </Button>
                   )}
-                  <Button variant="primary" size="sm" onClick={handleSaveConfig} disabled={saving}>
-                    {saving ? '저장 중...' : '설정 저장'}
+                  <Button variant="primary" size="xs" onClick={handleSaveConfig} disabled={saving}>
+                    {saving ? '저장 중' : '저장'}
                   </Button>
                 </div>
               </>
@@ -404,10 +396,6 @@ export default function AiAssistantModal({
 
         {tab === 'mcp' && (
           <div className="flex flex-col gap-3">
-            <p className="text-[12.5px] leading-relaxed text-[var(--text-secondary)]">
-              <strong>K-EPASS Local MCP Server</strong>(<code className="font-mono">backend/mcp_server.py</code>)를 연결하면
-              Claude Desktop, Cursor, Gemini CLI, Antigravity에서 로컬 42개 채널 교육정책 DB를 직접 검색·비교·브리핑할 수 있습니다.
-            </p>
             <div className="flex flex-wrap gap-1.5">
               {[
                 'search_policies',
@@ -422,8 +410,8 @@ export default function AiAssistantModal({
                 </Badge>
               ))}
             </div>
-            <div className="relative rounded-[11px] border border-[var(--border-default)] bg-[var(--bg-canvas)] p-3.5">
-              <pre className="overflow-x-auto font-mono text-[12px] text-[var(--text-primary)]">
+            <div className="relative rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-void)] p-3.5">
+              <pre className="overflow-x-auto font-mono text-[11.5px] text-[var(--text-primary)]">
                 {MCP_SNIPPET}
               </pre>
               <Button

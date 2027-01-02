@@ -1,16 +1,17 @@
 /* ==========================================================================
-   K-EPASS · J.A.R.V.I.S. 통합 상황실 듀얼 OKLCH 디자인 토큰 (tokens.css)
-   - 기본 테마: DAYLIGHT LAB (Aerospace Titanium Frost · Blueprint Cobalt · Teal Signal)
-   - 전환 테마: OBSIDIAN OPS (Deep Maritime Obsidian · Hologram Cyan · Radar Emerald)
-   - color-mix는 저채도 변색 방지를 위해 in oklab 사용
+   K-EPASS · Option A Tactical Minimal HUD — OKLCH 디자인 토큰 (tokens.css)
+   - Palantir × Linear × Modern Situation Room
+   - Dark-First Obsidian Void · Ice Cyan · Emerald Signal · Amber · Coral
+   - Refined Light Tactical mode supported via [data-theme="light"]
    ========================================================================== */
 
 @theme {
   --font-sans: "Pretendard GOV Variable", "Pretendard GOV", "Pretendard Variable", Pretendard,
     -apple-system, BlinkMacSystemFont, system-ui, "Apple SD Gothic Neo", "Noto Sans KR",
     "Malgun Gothic", sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-mono: ui-monospace, "JetBrains Mono", "SFMono-Regular", Menlo, Monaco, Consolas, monospace;
 
+  --color-void: var(--bg-void);
   --color-canvas: var(--bg-canvas);
   --color-surface: var(--bg-surface);
   --color-elevated: var(--bg-elevated);
@@ -39,234 +40,195 @@
 }
 
 :root {
-  color-scheme: light dark;
-
   --font-sans: "Pretendard GOV Variable", "Pretendard GOV", "Pretendard Variable", Pretendard,
     -apple-system, BlinkMacSystemFont, system-ui, "Apple SD Gothic Neo", "Noto Sans KR",
     "Malgun Gothic", sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-mono: ui-monospace, "JetBrains Mono", "SFMono-Regular", Menlo, Monaco, Consolas, monospace;
 
-  --header-height: 52px;
-  --ticker-height: 30px;
-  --container-max-width: 1480px;
+  --header-height: 44px;
+  --rail-width: 56px;
+  --ticker-height: 32px;
+  --container-max-width: 100%;
+
   --radius-sm: 6px;
-  --radius-md: 10px;
-  --radius-lg: 14px;
-  --radius-xl: 18px;
+  --radius-md: 9px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
 
   interpolate-size: allow-keywords;
 }
 
-:root:has(> head > meta[name="color-scheme"][content="dark"]) {
-  color-scheme: dark;
-}
-:root:has(> head > meta[name="color-scheme"][content="light"]) {
-  color-scheme: light;
-}
-
 /* --------------------------------------------------------------------------
-   1. DAYLIGHT LAB (기본 테마 · 주간 스타크 연구실 / 에어로스페이스 청사진 HUD)
+   1. 기본 다크 택티컬 HUD (Obsidian Void · Ice Cyan · Emerald Signal)
    -------------------------------------------------------------------------- */
 :root,
-:root[data-theme="light"] {
-  color-scheme: light;
-
-  --bg-canvas: oklch(0.958 0.009 232);
-  --bg-surface: oklch(0.994 0.004 230);
-  --bg-card: oklch(0.994 0.004 230);
-  --bg-elevated: oklch(0.982 0.007 232);
-  --bg-subtle: oklch(0.935 0.012 232);
-  --bg-hover: oklch(0.948 0.015 232);
-  --bg-input: oklch(0.968 0.008 232);
-  --bg-glass: oklch(0.992 0.005 232 / 0.84);
-  --bg-hud: oklch(0.988 0.006 232 / 0.88);
-  --bg-hud-panel: oklch(0.996 0.004 230 / 0.9);
-
-  --border-default: oklch(0.845 0.02 236);
-  --border-subtle: oklch(0.902 0.014 234);
-  --border-strong: oklch(0.72 0.038 236);
-  --hud-line: oklch(0.46 0.11 236 / 0.22);
-  --hud-line-strong: oklch(0.46 0.13 236 / 0.45);
-  --hud-glow: oklch(0.48 0.14 236 / 0.16);
-  --surface-highlight: inset 0 1px 0 oklch(1 0 0 / 0.92);
-
-  --text-primary: oklch(0.195 0.024 248);
-  --text-secondary: oklch(0.385 0.024 244);
-  --text-muted: oklch(0.505 0.02 240);
-  --text-dim: oklch(0.62 0.016 238);
-  --text-inverse: oklch(0.99 0.003 230);
-
-  --accent: oklch(0.455 0.145 238);
-  --accent-hover: oklch(0.39 0.155 238);
-  --accent-soft: oklch(0.928 0.032 232);
-  --accent-border: oklch(0.74 0.075 236);
-  --accent-ring: oklch(0.48 0.14 238 / 0.22);
-
-  --hud-cyan: oklch(0.51 0.13 212);
-  --hud-cyan-soft: oklch(0.935 0.032 212);
-
-  --signal: oklch(0.465 0.135 166);
-  --signal-soft: oklch(0.935 0.034 166);
-
-  --status-ok: oklch(0.465 0.135 164);
-  --status-ok-soft: oklch(0.935 0.035 164);
-  --status-alert: oklch(0.525 0.195 22);
-  --status-alert-soft: oklch(0.95 0.035 22);
-  --status-warm: oklch(0.555 0.145 66);
-  --status-warm-soft: oklch(0.952 0.035 66);
-
-  /* 4색 주제 팔레트 */
-  --tone-0: oklch(0.44 0.14 238);
-  --tone-1: oklch(0.48 0.12 208);
-  --tone-2: oklch(0.46 0.13 166);
-  --tone-3: oklch(0.55 0.13 64);
-
-  /* 12대 교육정책 분야 시맨틱 컬러 */
-  --cat-ai: oklch(0.49 0.16 238);
-  --cat-exam: oklch(0.49 0.15 278);
-  --cat-curriculum: oklch(0.48 0.12 184);
-  --cat-higher: oklch(0.46 0.15 258);
-  --cat-career: oklch(0.48 0.13 154);
-  --cat-care: oklch(0.56 0.14 66);
-  --cat-inclusion: oklch(0.51 0.16 352);
-  --cat-teacher: oklch(0.49 0.13 218);
-  --cat-safety: oklch(0.53 0.19 20);
-  --cat-admin: oklch(0.46 0.045 242);
-  --cat-global: oklch(0.47 0.135 168);
-  --cat-k12: oklch(0.48 0.115 200);
-
-  /* 전략 지도 & 홀로그램 캔버스 (Daylight Blueprint Palette) */
-  --map-ocean: #e7f0f8;
-  --map-ocean-deep: #dbe7f3;
-  --map-land: #f8fbfe;
-  --map-land-hover: #dfeeff;
-  --map-land-stroke: rgba(34, 88, 152, 0.28);
-  --map-graticule: rgba(34, 88, 152, 0.09);
-  --map-accent: #0c63d6;
-  --map-cyan: #0284c7;
-  --map-signal: #059669;
-  --map-warm: #d97706;
-  --map-alert: #dc2626;
-  --map-label: #0f2440;
-  --map-label-halo: rgba(244, 249, 254, 0.92);
-  --map-globe-rim: rgba(12, 99, 214, 0.34);
-
-  /* 60fps 지식 연결망 캔버스 */
-  --graph-bg: oklch(0.974 0.007 232);
-  --graph-dot: rgba(20, 64, 122, 0.08);
-  --graph-edge: oklch(0.8 0.025 236);
-  --graph-edge-active: oklch(0.455 0.145 238);
-  --graph-node-stroke: oklch(0.99 0.004 230);
-  --graph-label: oklch(0.2 0.024 248);
-  --graph-label-halo: rgba(246, 250, 254, 0.94);
-
-  --shadow-xs: 0 1px 2px oklch(0.22 0.04 242 / 0.05);
-  --shadow-sm: 0 2px 8px oklch(0.22 0.04 242 / 0.07), 0 1px 2px oklch(0.22 0.04 242 / 0.05);
-  --shadow-md: 0 8px 24px oklch(0.22 0.04 242 / 0.09), 0 2px 8px oklch(0.22 0.04 242 / 0.06);
-  --shadow-lg: 0 18px 48px oklch(0.22 0.04 242 / 0.14), 0 4px 14px oklch(0.22 0.04 242 / 0.08);
-}
-
-/* --------------------------------------------------------------------------
-   2. OBSIDIAN OPS (다크 테마 · 야간 지휘 상황실 / J.A.R.V.I.S. 홀로그램 시안)
-   -------------------------------------------------------------------------- */
 :root[data-theme="dark"] {
   color-scheme: dark;
 
-  --bg-canvas: oklch(0.128 0.016 246);
-  --bg-surface: oklch(0.168 0.018 246);
-  --bg-card: oklch(0.168 0.018 246);
-  --bg-elevated: oklch(0.205 0.02 246);
-  --bg-subtle: oklch(0.225 0.022 245);
-  --bg-hover: oklch(0.25 0.026 242);
-  --bg-input: oklch(0.148 0.017 246);
-  --bg-glass: oklch(0.155 0.018 246 / 0.84);
-  --bg-hud: oklch(0.152 0.018 246 / 0.88);
-  --bg-hud-panel: oklch(0.168 0.018 246 / 0.9);
+  --bg-void: oklch(0.112 0.012 258);
+  --bg-canvas: oklch(0.135 0.014 258);
+  --bg-surface: oklch(0.165 0.015 258);
+  --bg-card: oklch(0.165 0.015 258);
+  --bg-elevated: oklch(0.20 0.017 256);
+  --bg-subtle: oklch(0.215 0.017 256);
+  --bg-hover: oklch(0.24 0.022 245);
+  --bg-input: oklch(0.145 0.014 258);
+  --bg-glass: oklch(0.155 0.016 258 / 0.84);
+  --bg-glass-strong: oklch(0.138 0.015 258 / 0.96);
 
-  --border-default: oklch(0.76 0.07 215 / 0.16);
-  --border-subtle: oklch(0.76 0.06 215 / 0.09);
-  --border-strong: oklch(0.76 0.1 212 / 0.34);
-  --hud-line: oklch(0.76 0.12 208 / 0.22);
-  --hud-line-strong: oklch(0.76 0.13 208 / 0.5);
-  --hud-glow: oklch(0.76 0.14 208 / 0.2);
-  --surface-highlight: inset 0 1px 0 oklch(0.85 0.08 210 / 0.08);
+  --border-default: oklch(0.86 0.02 230 / 0.095);
+  --border-subtle: oklch(0.86 0.02 230 / 0.055);
+  --border-strong: oklch(0.86 0.028 215 / 0.19);
+  --surface-highlight: inset 0 1px 0 oklch(1 0 0 / 0.05);
 
-  --text-primary: oklch(0.955 0.008 228);
-  --text-secondary: oklch(0.805 0.016 232);
-  --text-muted: oklch(0.64 0.02 234);
-  --text-dim: oklch(0.49 0.02 238);
-  --text-inverse: oklch(0.14 0.018 246);
+  --text-primary: oklch(0.955 0.008 235);
+  --text-secondary: oklch(0.78 0.014 240);
+  --text-muted: oklch(0.61 0.016 245);
+  --text-dim: oklch(0.45 0.015 250);
+  --text-inverse: oklch(0.13 0.014 258);
 
-  --accent: oklch(0.765 0.132 208);
-  --accent-hover: oklch(0.82 0.13 206);
-  --accent-soft: oklch(0.765 0.132 208 / 0.14);
-  --accent-border: oklch(0.765 0.132 208 / 0.38);
-  --accent-ring: oklch(0.765 0.132 208 / 0.28);
+  /* Ice Cyan Primary Tactical Accent */
+  --accent: oklch(0.78 0.14 205);
+  --accent-hover: oklch(0.84 0.145 205);
+  --accent-soft: oklch(0.78 0.14 205 / 0.13);
+  --accent-border: oklch(0.78 0.14 205 / 0.36);
+  --accent-ring: oklch(0.78 0.14 205 / 0.26);
+  --accent-glow: 0 0 18px oklch(0.78 0.14 205 / 0.24);
 
-  --hud-cyan: oklch(0.79 0.13 204);
-  --hud-cyan-soft: oklch(0.79 0.13 204 / 0.14);
+  /* Signal & Telemetry Semantics */
+  --signal: oklch(0.75 0.145 162);
+  --signal-soft: oklch(0.75 0.145 162 / 0.14);
 
-  --signal: oklch(0.745 0.145 162);
-  --signal-soft: oklch(0.745 0.145 162 / 0.15);
+  --status-ok: oklch(0.75 0.145 162);
+  --status-ok-soft: oklch(0.75 0.145 162 / 0.14);
+  --status-alert: oklch(0.70 0.175 22);
+  --status-alert-soft: oklch(0.70 0.175 22 / 0.16);
+  --status-warm: oklch(0.80 0.14 78);
+  --status-warm-soft: oklch(0.80 0.14 78 / 0.16);
 
-  --status-ok: oklch(0.74 0.14 162);
-  --status-ok-soft: oklch(0.74 0.14 162 / 0.15);
-  --status-alert: oklch(0.68 0.185 22);
-  --status-alert-soft: oklch(0.68 0.185 22 / 0.16);
-  --status-warm: oklch(0.79 0.142 75);
-  --status-warm-soft: oklch(0.79 0.142 75 / 0.16);
+  /* 4색 주제 팔레트 (워드클라우드 · 지식 연결망 공용) */
+  --tone-0: oklch(0.78 0.14 205);
+  --tone-1: oklch(0.74 0.145 248);
+  --tone-2: oklch(0.75 0.145 162);
+  --tone-3: oklch(0.80 0.14 78);
 
-  --tone-0: oklch(0.77 0.13 208);
-  --tone-1: oklch(0.74 0.12 234);
-  --tone-2: oklch(0.75 0.14 164);
-  --tone-3: oklch(0.79 0.13 74);
+  /* 12대 교육정책 분야 시맨틱 베이스 컬러 */
+  --cat-ai: oklch(0.78 0.145 205);
+  --cat-exam: oklch(0.75 0.15 292);
+  --cat-curriculum: oklch(0.76 0.13 175);
+  --cat-higher: oklch(0.74 0.145 262);
+  --cat-career: oklch(0.75 0.14 152);
+  --cat-care: oklch(0.80 0.14 78);
+  --cat-inclusion: oklch(0.74 0.155 348);
+  --cat-teacher: oklch(0.76 0.135 232);
+  --cat-safety: oklch(0.70 0.175 22);
+  --cat-admin: oklch(0.72 0.04 245);
+  --cat-global: oklch(0.76 0.14 248);
+  --cat-k12: oklch(0.76 0.12 192);
 
-  --cat-ai: oklch(0.77 0.135 208);
-  --cat-exam: oklch(0.75 0.13 268);
-  --cat-curriculum: oklch(0.75 0.125 182);
-  --cat-higher: oklch(0.74 0.135 245);
-  --cat-career: oklch(0.75 0.135 154);
-  --cat-care: oklch(0.8 0.135 72);
-  --cat-inclusion: oklch(0.75 0.15 352);
-  --cat-teacher: oklch(0.76 0.125 222);
-  --cat-safety: oklch(0.7 0.18 22);
-  --cat-admin: oklch(0.72 0.04 240);
-  --cat-global: oklch(0.75 0.145 166);
-  --cat-k12: oklch(0.76 0.115 196);
+  /* 60fps 홀로그래픽 캔버스 토큰 */
+  --graph-bg: oklch(0.118 0.013 258);
+  --graph-dot: oklch(0.78 0.08 215 / 0.085);
+  --graph-edge: oklch(0.36 0.025 240);
+  --graph-edge-active: oklch(0.78 0.14 205);
+  --graph-node-stroke: oklch(0.118 0.013 258);
+  --graph-label: oklch(0.92 0.01 235);
+  --graph-label-halo: rgba(11, 15, 24, 0.92);
 
-  /* 전략 지도 & 홀로그램 캔버스 (Obsidian Command Palette) */
-  --map-ocean: #070d17;
-  --map-ocean-deep: #040810;
-  --map-land: #111d2e;
-  --map-land-hover: #192d46;
-  --map-land-stroke: rgba(56, 189, 248, 0.34);
-  --map-graticule: rgba(56, 189, 248, 0.08);
-  --map-accent: #38bdf8;
-  --map-cyan: #22d3ee;
-  --map-signal: #34d399;
-  --map-warm: #fbbf24;
-  --map-alert: #f87171;
-  --map-label: #e2f1ff;
-  --map-label-halo: rgba(7, 13, 23, 0.92);
-  --map-globe-rim: rgba(56, 189, 248, 0.45);
+  --scrollbar-thumb: oklch(0.78 0.03 240 / 0.18);
+  --scrollbar-track: transparent;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
 
-  /* 60fps 지식 연결망 캔버스 */
-  --graph-bg: oklch(0.138 0.017 246);
-  --graph-dot: rgba(56, 189, 248, 0.075);
-  --graph-edge: oklch(0.32 0.035 235);
-  --graph-edge-active: oklch(0.765 0.132 208);
-  --graph-node-stroke: oklch(0.14 0.017 246);
-  --graph-label: oklch(0.93 0.01 228);
-  --graph-label-halo: rgba(9, 15, 26, 0.92);
-
-  --shadow-xs: 0 1px 2px oklch(0 0 0 / 0.38);
-  --shadow-sm: 0 3px 12px oklch(0 0 0 / 0.44);
+  --shadow-xs: 0 1px 2px oklch(0 0 0 / 0.35);
+  --shadow-sm: 0 2px 12px oklch(0 0 0 / 0.42);
   --shadow-md: 0 12px 32px oklch(0 0 0 / 0.56);
   --shadow-lg: 0 24px 64px oklch(0 0 0 / 0.7);
 }
 
 /* --------------------------------------------------------------------------
-   3. 공통 모던 CSS 유틸리티
+   2. 정제된 라이트 택티컬 모드 (Architectural Platinum · Deep Tactical Cyan)
+   -------------------------------------------------------------------------- */
+:root[data-theme="light"],
+[data-theme="light"] {
+  color-scheme: light;
+
+  --bg-void: oklch(0.945 0.006 245);
+  --bg-canvas: oklch(0.968 0.005 245);
+  --bg-surface: oklch(0.995 0.002 245);
+  --bg-card: oklch(0.995 0.002 245);
+  --bg-elevated: oklch(0.985 0.004 245);
+  --bg-subtle: oklch(0.938 0.008 245);
+  --bg-hover: oklch(0.948 0.012 225);
+  --bg-input: oklch(0.955 0.006 245);
+  --bg-glass: oklch(0.99 0.003 245 / 0.84);
+  --bg-glass-strong: oklch(0.995 0.002 245 / 0.94);
+
+  --border-default: oklch(0.25 0.02 245 / 0.11);
+  --border-subtle: oklch(0.25 0.02 245 / 0.065);
+  --border-strong: oklch(0.25 0.03 230 / 0.22);
+  --surface-highlight: inset 0 1px 0 oklch(1 0 0 / 0.85);
+
+  --text-primary: oklch(0.18 0.018 255);
+  --text-secondary: oklch(0.39 0.018 252);
+  --text-muted: oklch(0.53 0.016 250);
+  --text-dim: oklch(0.66 0.014 250);
+  --text-inverse: oklch(0.99 0 0);
+
+  --accent: oklch(0.46 0.125 222);
+  --accent-hover: oklch(0.39 0.13 222);
+  --accent-soft: oklch(0.46 0.125 222 / 0.1);
+  --accent-border: oklch(0.46 0.125 222 / 0.34);
+  --accent-ring: oklch(0.46 0.125 222 / 0.2);
+  --accent-glow: 0 0 14px oklch(0.46 0.125 222 / 0.16);
+
+  --signal: oklch(0.52 0.13 162);
+  --signal-soft: oklch(0.52 0.13 162 / 0.12);
+
+  --status-ok: oklch(0.50 0.13 162);
+  --status-ok-soft: oklch(0.50 0.13 162 / 0.12);
+  --status-alert: oklch(0.54 0.18 22);
+  --status-alert-soft: oklch(0.54 0.18 22 / 0.12);
+  --status-warm: oklch(0.56 0.135 68);
+  --status-warm-soft: oklch(0.56 0.135 68 / 0.13);
+
+  --tone-0: oklch(0.45 0.125 222);
+  --tone-1: oklch(0.46 0.115 256);
+  --tone-2: oklch(0.48 0.11 165);
+  --tone-3: oklch(0.55 0.12 65);
+
+  --cat-ai: oklch(0.48 0.14 222);
+  --cat-exam: oklch(0.50 0.16 292);
+  --cat-curriculum: oklch(0.49 0.12 180);
+  --cat-higher: oklch(0.48 0.15 268);
+  --cat-career: oklch(0.49 0.13 155);
+  --cat-care: oklch(0.56 0.14 68);
+  --cat-inclusion: oklch(0.52 0.16 348);
+  --cat-teacher: oklch(0.49 0.13 232);
+  --cat-safety: oklch(0.54 0.18 20);
+  --cat-admin: oklch(0.48 0.04 252);
+  --cat-global: oklch(0.49 0.14 256);
+  --cat-k12: oklch(0.48 0.11 195);
+
+  --graph-bg: oklch(0.978 0.004 245);
+  --graph-dot: oklch(0.35 0.04 240 / 0.08);
+  --graph-edge: oklch(0.80 0.014 240);
+  --graph-edge-active: oklch(0.46 0.125 222);
+  --graph-node-stroke: oklch(0.99 0.002 245);
+  --graph-label: oklch(0.22 0.018 255);
+  --graph-label-halo: rgba(248, 250, 253, 0.94);
+
+  --scrollbar-thumb: oklch(0.35 0.02 245 / 0.2);
+  --scrollbar-track: transparent;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+
+  --shadow-xs: 0 1px 2px oklch(0.2 0.02 250 / 0.05);
+  --shadow-sm: 0 2px 10px oklch(0.2 0.02 250 / 0.07);
+  --shadow-md: 0 8px 28px oklch(0.2 0.02 250 / 0.11);
+  --shadow-lg: 0 20px 52px oklch(0.2 0.02 250 / 0.15);
+}
+
+/* --------------------------------------------------------------------------
+   3. 공용 유틸리티 & Base UI 네이티브 전환
    -------------------------------------------------------------------------- */
 .scroll-fade-x {
   mask-image: linear-gradient(
@@ -317,36 +279,42 @@
 
 .ui-popup-scale {
   transition:
-    opacity 180ms cubic-bezier(0.16, 1, 0.3, 1),
-    transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+    opacity 170ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 170ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 .ui-popup-scale[data-starting-style],
 .ui-popup-scale[data-ending-style] {
   opacity: 0;
-  transform: scale(0.96) translateY(4px);
+  @media (prefers-reduced-motion: no-preference) {
+    transform: scale(0.96) translateY(4px);
+  }
 }
 
 .ui-sheet-right {
   transition:
-    opacity 220ms cubic-bezier(0.16, 1, 0.3, 1),
-    transform 240ms cubic-bezier(0.16, 1, 0.3, 1);
+    opacity 200ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 220ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 .ui-sheet-right[data-starting-style],
 .ui-sheet-right[data-ending-style] {
   opacity: 0;
-  transform: translateX(28px);
+  @media (prefers-reduced-motion: no-preference) {
+    transform: translateX(26px);
+  }
 }
 
 @media (max-width: 768px) {
   .ui-sheet-right[data-starting-style],
   .ui-sheet-right[data-ending-style] {
-    transform: translateY(28px);
+    @media (prefers-reduced-motion: no-preference) {
+      transform: translateY(26px);
+    }
   }
 }
 
 .ui-accordion-panel {
   overflow: hidden;
-  transition: height 200ms cubic-bezier(0.16, 1, 0.3, 1), opacity 180ms ease;
+  transition: height 190ms cubic-bezier(0.16, 1, 0.3, 1), opacity 170ms ease;
   height: var(--accordion-panel-height, auto);
 }
 .ui-accordion-panel[data-starting-style],
@@ -369,50 +337,25 @@
   background: linear-gradient(
     90deg,
     var(--bg-subtle) 25%,
-    color-mix(in oklab, var(--bg-subtle) 55%, var(--bg-surface)) 50%,
+    color-mix(in oklch, var(--bg-subtle) 55%, var(--bg-elevated)) 50%,
     var(--bg-subtle) 75%
   );
   background-size: 200% 100%;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .ke-skeleton {
-    animation: ke-shimmer 1.5s ease-in-out infinite;
+  @media (prefers-reduced-motion: no-preference) {
+    animation: ke-shimmer 1.6s ease-in-out infinite;
   }
 }
 
-/* View Transition 공간 모핑 & 테마 아이리스 전환 */
+/* View Transitions API 뷰 전환 */
 ::view-transition-old(root),
 ::view-transition-new(root) {
-  animation-duration: 210ms;
-  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.theme-iris-transition::view-transition-old(root),
-.theme-iris-transition::view-transition-new(root) {
-  animation: none;
-  mix-blend-mode: normal;
-}
-
-.theme-iris-transition::view-transition-new(root) {
-  z-index: 9999;
+  animation-duration: 180ms;
+  animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  ::view-transition-group(*),
-  ::view-transition-old(*),
-  ::view-transition-new(*) {
-    animation: none !important;
-  }
-}
-
-/* Forced Colors 접근성 폴백 */
-@media (forced-colors: active) {
-  .hud-panel,
-  .command-bar,
-  .intel-ticker {
-    border: 1px solid CanvasText !important;
-    background: Canvas !important;
-    color: CanvasText !important;
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation-duration: 80ms;
   }
 }

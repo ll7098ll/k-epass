@@ -8,20 +8,25 @@
 @layer base {
   html {
     font-family: var(--font-sans);
-    background-color: var(--bg-canvas);
+    background-color: var(--bg-void);
     color: var(--text-primary);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     scroll-behavior: smooth;
+    accent-color: var(--accent);
   }
 
   body {
-    min-block-size: 100dvh;
-    overflow-x: clip;
-    background-color: var(--bg-canvas);
+    height: 100dvh;
+    overflow: hidden;
+    background-color: var(--bg-void);
     color: var(--text-primary);
-    line-height: 1.55;
-    transition: background-color 0.2s ease, color 0.2s ease;
+    line-height: 1.5;
+  }
+
+  #root {
+    height: 100%;
+    width: 100%;
   }
 
   button:not(:disabled),
@@ -34,32 +39,32 @@
     outline-offset: 2px;
   }
 
+  ::selection {
+    background-color: var(--accent-soft);
+    color: var(--text-primary);
+  }
+}
+
+@supports not (scrollbar-color: auto) {
+  * {
+    scrollbar-width: auto;
+  }
   ::-webkit-scrollbar {
     width: 6px;
     height: 6px;
   }
-
   ::-webkit-scrollbar-track {
     background: transparent;
   }
-
   ::-webkit-scrollbar-thumb {
-    background: var(--border-default);
-    border-radius: 999px;
-  }
-
-  ::-webkit-scrollbar-thumb:hover {
     background: var(--border-strong);
+    border-radius: 999px;
   }
 }
 
 .icon-spin {
-  animation: ke-spin 1s linear infinite;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .icon-spin {
-    animation-duration: 6s;
+  @media (prefers-reduced-motion: no-preference) {
+    animation: ke-spin 1s linear infinite;
   }
 }
 

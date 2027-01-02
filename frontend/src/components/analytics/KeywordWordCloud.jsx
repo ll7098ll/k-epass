@@ -8,8 +8,8 @@ const TONE_COLORS = [
   'var(--tone-3)',
 ];
 
-const VIEW_W = 760;
-const VIEW_H = 420;
+const VIEW_W = 820;
+const VIEW_H = 480;
 
 function estimateWordBox(text, fontSize) {
   let widthUnits = 0;
@@ -25,8 +25,8 @@ function estimateWordBox(text, fontSize) {
       widthUnits += 0.56;
     }
   }
-  const w = Math.max(38, widthUnits * fontSize) + 20;
-  const h = fontSize * 1.32 + 10;
+  const w = Math.max(40, widthUnits * fontSize) + 22;
+  const h = fontSize * 1.32 + 12;
   return { w, h };
 }
 
@@ -39,6 +39,9 @@ function boxesOverlap(a, b) {
   );
 }
 
+/**
+ * Constellation Dark-Glow 키워드 클라우드 (100% 캔버스 채움)
+ */
 export default function KeywordWordCloud({
   words = [],
   selectedKeyword = null,
@@ -50,7 +53,7 @@ export default function KeywordWordCloud({
   const placedWords = useMemo(() => {
     if (!words || words.length === 0) return [];
 
-    const list = words.slice(0, 42);
+    const list = words.slice(0, 46);
     const maxCount = Math.max(...list.map((w) => w.count), 1);
     const minCount = Math.min(...list.map((w) => w.count), 1);
 
@@ -64,16 +67,16 @@ export default function KeywordWordCloud({
 
       for (let step = 0; step < 560; step += 1) {
         const t = step * 0.24;
-        const r = step === 0 ? 0 : 4.2 * t;
+        const r = step === 0 ? 0 : 4.4 * t;
         const angle = startAngle + t;
         const x = cx + Math.cos(angle) * r * 1.44;
-        const y = cy + Math.sin(angle) * r * 0.85;
+        const y = cy + Math.sin(angle) * r * 0.88;
 
         if (
-          x - w / 2 < 16 ||
-          x + w / 2 > VIEW_W - 16 ||
-          y - h / 2 < 16 ||
-          y + h / 2 > VIEW_H - 16
+          x - w / 2 < 18 ||
+          x + w / 2 > VIEW_W - 18 ||
+          y - h / 2 < 18 ||
+          y + h / 2 > VIEW_H - 18
         ) {
           continue;
         }
@@ -96,20 +99,15 @@ export default function KeywordWordCloud({
     list.forEach((item, idx) => {
       const norm =
         maxCount === minCount
-          ? list.length > 20
-            ? 0.3
-            : list.length > 10
-              ? 0.44
-              : 0.58
+          ? 0.45
           : Math.sqrt((item.count - minCount) / (maxCount - minCount));
-      const fontSize = Math.round(13 + norm * 25);
+      const fontSize = Math.round(13 + norm * 27);
       const fontWeight = norm > 0.6 ? 800 : norm > 0.3 ? 650 : 500;
 
       let chosen = tryPlace(item, idx, fontSize, fontWeight);
       if (!chosen && fontSize > 13) {
         chosen = tryPlace(item, idx, Math.max(12, Math.round(fontSize * 0.78)), fontWeight);
       }
-
       if (chosen) placed.push(chosen);
     });
 
@@ -138,31 +136,37 @@ export default function KeywordWordCloud({
 
   if (!words || words.length === 0) {
     return (
-      <div className="obsidian-dot-canvas flex min-h-[460px] items-center justify-center">
-        <p className="text-[13px] text-[var(--text-muted)]">표시할 키워드가 없습니다.</p>
+      <div className="obsidian-dot-canvas flex h-full w-full items-center justify-center">
+        <p className="hud-mono-label text-[var(--text-muted)]">NO KEYWORD SIGNALS</p>
       </div>
     );
   }
 
   return (
     <div
-      className="obsidian-dot-canvas relative flex min-h-[460px] sm:min-h-[500px] items-center justify-center overflow-hidden"
+      className="obsidian-dot-canvas relative flex h-full w-full items-center justify-center overflow-hidden"
       onMouseMove={(e) => {
         if (!effectiveHovered) return;
         const rect = e.currentTarget.getBoundingClientRect();
         setTooltipPos({
           x: Math.min(rect.width - 220, Math.max(12, e.clientX - rect.left + 14)),
-          y: Math.min(rect.height - 104, Math.max(12, e.clientY - rect.top - 10)),
+          y: Math.min(rect.height - 96, Math.max(12, e.clientY - rect.top - 10)),
         });
       }}
       onMouseLeave={() => setHovered(null)}
     >
       <svg
         viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
-        className="block h-full w-full max-h-[500px]"
+        className="block h-full w-full max-h-[82vh]"
         role="img"
         aria-label="교육정책 주요 키워드 클라우드"
       >
+        {/* 미세 동심원 레이더 가이드 */}
+        <g opacity="0.16" stroke="var(--accent)" fill="none" strokeDasharray="3 6">
+          <circle cx={VIEW_W / 2} cy={VIEW_H / 2} r="110" strokeWidth="0.8" />
+          <circle cx={VIEW_W / 2} cy={VIEW_H / 2} r="205" strokeWidth="0.7" />
+        </g>
+
         {placedWords.map((w) => {
           const isSelected = selectedKeyword === w.text;
           const isHovered = effectiveHovered === w.text;
@@ -175,7 +179,7 @@ export default function KeywordWordCloud({
               transform={`translate(${w.x}, ${w.y})`}
               style={{
                 cursor: 'pointer',
-                opacity: isHighlighted ? 1 : 0.16,
+                opacity: isHighlighted ? 1 : 0.14,
                 transition: 'opacity 0.18s ease',
               }}
               onMouseEnter={() => setHovered(w.text)}
@@ -214,18 +218,18 @@ export default function KeywordWordCloud({
 
       {hoveredObj && (
         <div
-          className="pointer-events-none absolute z-20 min-w-[165px] max-w-[235px] rounded-[11px] border border-[var(--border-strong)] bg-[var(--bg-glass)] p-2.5 backdrop-blur-md shadow-[var(--shadow-md)]"
+          className="pointer-events-none absolute z-20 min-w-[165px] max-w-[235px] rounded-[10px] border border-[var(--accent-border)] bg-[var(--bg-glass-strong)] p-2.5 backdrop-blur-xl shadow-[var(--shadow-md)]"
           style={{ left: `${tooltipPos.x}px`, top: `${tooltipPos.y}px` }}
         >
           <div className="mb-1 flex items-center justify-between gap-2.5">
-            <strong className="text-[13px] font-bold text-[var(--text-primary)]">
+            <strong className="text-[12.5px] font-bold text-[var(--text-primary)]">
               #{hoveredObj.text}
             </strong>
-            <span className="text-[11.5px] font-bold text-[var(--accent)] tabular-nums">
-              {hoveredObj.count}건 ({hoveredObj.share}%)
+            <span className="font-mono text-[11px] font-bold text-[var(--accent)] tabular-nums">
+              {hoveredObj.count}건 · {hoveredObj.share}%
             </span>
           </div>
-          <div className="flex items-center gap-1.5 text-[11.5px] text-[var(--text-muted)]">
+          <div className="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
             {hoveredObj.facet_label && (
               <span className="rounded bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--accent)]">
                 {hoveredObj.facet_label}
@@ -233,11 +237,6 @@ export default function KeywordWordCloud({
             )}
             <span>{getCategoryLabel(hoveredObj.category)}</span>
           </div>
-          {hoveredObj.related && hoveredObj.related.length > 0 && (
-            <div className="mt-1.5 border-t border-[var(--border-subtle)] pt-1.5 text-[11px] text-[var(--text-secondary)]">
-              연관: {hoveredObj.related.slice(0, 3).map((r) => r.keyword).join(', ')}
-            </div>
-          )}
         </div>
       )}
     </div>

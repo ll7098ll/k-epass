@@ -2,55 +2,50 @@ import React, { useState, useMemo, useRef } from 'react';
 import {
   Search,
   Radar,
-  List,
-  Network,
+  Activity,
+  Map as MapIcon,
   FileText,
   RefreshCw,
   Sun,
   Moon,
-  Monitor,
   RotateCcw,
-  ArrowRight,
   Bookmark,
   CornerDownLeft,
   X,
-  Map as MapIcon,
-  Globe2,
-  Orbit,
+  Bell,
   Bot,
-  Crosshair,
   Pause,
   Play,
+  Globe2,
+  GitBranch,
+  Calendar,
 } from 'lucide-react';
 import { AppDialog } from '../ui/Dialog';
-import { POLICY_CATEGORY_OPTIONS, POLICY_REGIONS, getCategoryLabel } from '../../constants/categories';
-import { GLOBAL_REGION_NODES } from '../../data/geo/geoRegistry';
+import { POLICY_CATEGORY_OPTIONS, getCategoryLabel } from '../../constants/categories';
+import { getCategoryIcon } from '../../constants/categoryIcons';
 import { cn } from '../../lib/cn';
 
 /**
- * 글로벌 ⌘K / Ctrl+K J.A.R.V.I.S. 커맨드 콘솔.
- * - 슬래시 명령(/focus, /map, /theme, /ask, /collect, /reset) 및 키보드 탐색 지원
+ * 통합 ⌘K 커맨드 오브 — 화면에서 줄인 65% 버튼의 단일 컨트롤 허브
  */
 export default function CommandPalette({
   open,
   onOpenChange,
   documents = [],
   theme,
-  themePref = 'light',
-  onSetThemePref,
+  onToggleTheme,
+  calmMode = false,
+  onToggleCalm,
   onNavigateView,
-  onChangeMapMode,
-  onFocusRegion,
+  onNavigateIntelLens,
   onSelectCategory,
   onApplySearch,
   onOpenPolicy,
   onOpenCollect,
-  onOpenAi,
   onOpenWatch,
+  onOpenAi,
   onResetFilters,
   onToggleBookmarks,
-  motionPaused = false,
-  onToggleMotion,
 }) {
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
@@ -65,71 +60,24 @@ export default function CommandPalette({
   };
 
   const items = useMemo(() => {
-    const raw = query.trim();
-    const q = raw.toLowerCase();
+    const q = query.trim().toLowerCase();
     const result = [];
 
-    // 0. J.A.R.V.I.S. 슬래시 명령 즉석 파싱
-    if (q.startsWith('/ask ')) {
-      const prompt = raw.slice(5).trim();
-      if (prompt) {
-        result.push({
-          id: 'cmd-ask',
-          group: 'J.A.R.V.I.S. 명령',
-          label: `로컬 AI 코파일럿에 질의: "${prompt}"`,
-          sub: '로컬 AI Q&A 패널 열기',
-          icon: Bot,
-          run: () => onOpenAi && onOpenAi(prompt),
-        });
-      }
-    }
-
-    if (q.startsWith('/focus ') || q.startsWith('/지역 ')) {
-      const targetTxt = raw.replace(/^\/(focus|지역)\s+/i, '').trim().toLowerCase();
-      const regionPool = [
-        ...POLICY_REGIONS.filter((r) => r.value !== '전체'),
-        ...GLOBAL_REGION_NODES.filter((g) => !g.isHub).map((g) => ({
-          value: g.filterValue || g.id,
-          label: g.label,
-        })),
-      ];
-      regionPool
-        .filter(
-          (r) =>
-            !targetTxt ||
-            r.label.toLowerCase().includes(targetTxt) ||
-            r.value.toLowerCase().includes(targetTxt)
-        )
-        .slice(0, 6)
-        .forEach((r) => {
-          result.push({
-            id: `focus-${r.value}`,
-            group: '지도 타깃 락온 (/focus)',
-            label: `${r.label} 타깃 잠금`,
-            sub: `상황실 지도 포커스 · ${r.value}`,
-            icon: Crosshair,
-            run: () => onFocusRegion && onFocusRegion(r.value),
-          });
-        });
-    }
-
-    // 1. 일반 검색어 즉시 필터링 액션
-    if (q && !q.startsWith('/')) {
+    if (q) {
       result.push({
         id: 'apply-search',
-        group: '아카이브 전문 검색',
-        label: `'${raw}' 전체 정책에서 FTS5 검색`,
-        sub: '정책 피드로 이동하여 검색 적용',
+        group: 'SEARCH',
+        label: `'${query.trim()}' 전체 정책 검색`,
+        sub: '피드 스트림으로 이동해 FTS5 검색 적용',
         icon: Search,
-        run: () => onApplySearch(raw),
+        run: () => onApplySearch(query.trim()),
       });
     }
 
-    // 2. 문서 매칭 (최대 5건)
-    if (q && !q.startsWith('/') && documents.length > 0) {
+    if (q && documents.length > 0) {
       const matchedDocs = documents
         .filter((d) =>
-          [d.translated_title, d.title, d.source_name, d.keywords, d.region]
+          [d.translated_title, d.title, d.source_name, d.keywords]
             .filter(Boolean)
             .some((field) => field.toLowerCase().includes(q))
         )
@@ -138,7 +86,7 @@ export default function CommandPalette({
       matchedDocs.forEach((doc) => {
         result.push({
           id: `doc-${doc.id}`,
-          group: '일치하는 정책 문서',
+          group: 'MATCHED DOSSIERS',
           label: doc.translated_title || doc.title,
           sub: `${doc.source_name}${doc.category ? ` · ${getCategoryLabel(doc.category)}` : ''}`,
           icon: FileText,
@@ -147,158 +95,142 @@ export default function CommandPalette({
       });
     }
 
-    // 3. 4대 작전 모듈 & 지도 시점 전환
     const actions = [
       {
-        id: 'nav-ops',
-        group: '작전 모듈 이동',
-        label: '1. 통합 상황실 (OPS CENTER)',
-        sub: '60fps 전략 지도 · 텔레메트리 · 42채널 관제',
-        keywords: '상황실 지도 ops radar home /ops 1',
+        id: 'nav-command',
+        group: 'MODULES',
+        label: '상황실 관제 허브 (CMD)',
+        sub: '60fps 지식 연결망 · 오비탈 텔레메트리',
+        keywords: '관제 상황실 레이더 command radar graph home',
         icon: Radar,
-        run: () => onNavigateView('ops'),
+        run: () => onNavigateView('command'),
       },
       {
         id: 'nav-feed',
-        group: '작전 모듈 이동',
-        label: '2. 정책 피드 · 스플릿 워크벤치',
-        sub: 'FTS5 전문 검색 · 카드/테이블/스플릿 리더 · CSV',
-        keywords: '목록 피드 feed list /feed 2',
-        icon: List,
+        group: 'MODULES',
+        label: '실시간 정책 피드 (FEED)',
+        sub: '마스터-디테일 42개 채널 스트림',
+        keywords: '목록 피드 feed stream list',
+        icon: Activity,
         run: () => onNavigateView('feed'),
       },
       {
-        id: 'nav-trends',
-        group: '작전 모듈 이동',
-        label: '3. 심층 분석실 (ANALYTICS LAB)',
-        sub: '60fps 지식 연결망 · 16시도 비교 · 국내vs해외 · 생애주기',
-        keywords: '동향 그래프 분석실 trends analytics /lab 3',
-        icon: Network,
-        run: () => onNavigateView('trends'),
+        id: 'nav-intel-regions',
+        group: 'MODULES',
+        label: '전국 16개 시도 전술 지도',
+        sub: '시도별 정책 밀도 맵 · 4지역 비교',
+        keywords: '지도 지역 시도 히트맵 map regions',
+        icon: MapIcon,
+        run: () => (onNavigateIntelLens ? onNavigateIntelLens('regions') : onNavigateView('intel')),
+      },
+      {
+        id: 'nav-intel-global',
+        group: 'MODULES',
+        label: '국내 vs 글로벌 아크 레이더',
+        sub: '11개국 · OECD · UNESCO · arXiv 벤치마킹',
+        keywords: '글로벌 해외 아크 global oecd unesco',
+        icon: Globe2,
+        run: () => (onNavigateIntelLens ? onNavigateIntelLens('global') : onNavigateView('intel')),
+      },
+      {
+        id: 'nav-intel-lifecycle',
+        group: 'MODULES',
+        label: '5단계 정책 생애주기 파이프라인',
+        sub: '학술 → 국책 → 입법 → 시행 → 언론',
+        keywords: '생애주기 타임라인 lifecycle pipeline',
+        icon: GitBranch,
+        run: () => (onNavigateIntelLens ? onNavigateIntelLens('lifecycle') : onNavigateView('intel')),
+      },
+      {
+        id: 'nav-intel-calendar',
+        group: 'MODULES',
+        label: '정책 일정 · D-Day 카운트다운 레이더',
+        sub: '시행·마감 기준일 자동 추적',
+        keywords: '일정 캘린더 마감 dday calendar',
+        icon: Calendar,
+        run: () => (onNavigateIntelLens ? onNavigateIntelLens('calendar') : onNavigateView('intel')),
       },
       {
         id: 'nav-reports',
-        group: '작전 모듈 이동',
-        label: '4. 공문서 보고서실 (BRIEFING ROOM)',
-        sub: '6대 챕터 편찬 · HWPX/DOCX 내보내기 · A4 인쇄',
-        keywords: '보고서 리포트 인쇄 reports /report 4',
+        group: 'MODULES',
+        label: '공문서 브리핑 스튜디오 (DOC)',
+        sub: '6대 챕터 보고서 · HWPX/DOCX/A4 인쇄',
+        keywords: '보고서 리포트 브리핑 인쇄 reports hwpx docx',
         icon: FileText,
         run: () => onNavigateView('reports'),
       },
       {
-        id: 'map-korea',
-        group: '전략 지도 시점 (/map)',
-        label: '대한민국 16개 시도 관제 지도',
-        sub: '국내 교육부 · 전국 시도교육청 Choropleth & 아크',
-        keywords: '한국 대한민국 시도 지도 /map kr korea',
-        icon: MapIcon,
-        run: () => {
-          onNavigateView('ops');
-          if (onChangeMapMode) onChangeMapMode('korea');
-        },
-      },
-      {
-        id: 'map-world',
-        group: '전략 지도 시점 (/map)',
-        label: '글로벌 전술 평면 지도',
-        sub: '해외 11개국 · OECD · UNESCO 대권항로 시그널 아크',
-        keywords: '세계 글로벌 해외 지도 /map world',
-        icon: Globe2,
-        run: () => {
-          onNavigateView('ops');
-          if (onChangeMapMode) onChangeMapMode('world');
-        },
-      },
-      {
-        id: 'map-globe',
-        group: '전략 지도 시점 (/map)',
-        label: '3D 회전 홀로그램 글로브',
-        sub: '드래그 회전 · flyTo 타깃 추적 3D 지구본',
-        keywords: '글로브 3d 지구본 /map globe',
-        icon: Orbit,
-        run: () => {
-          onNavigateView('ops');
-          if (onChangeMapMode) onChangeMapMode('globe');
-        },
-      },
-      {
-        id: 'theme-light',
-        group: '듀얼 테마 (/theme)',
-        label: `DAYLIGHT LAB (라이트 관제)${themePref === 'light' ? ' · 적용 중' : ''}`,
-        sub: '주간 스타크 연구실 · 에어로스페이스 청사진 HUD',
-        keywords: '라이트 밝은 /theme light daylight',
-        icon: Sun,
-        run: () => onSetThemePref && onSetThemePref('light'),
-      },
-      {
-        id: 'theme-dark',
-        group: '듀얼 테마 (/theme)',
-        label: `OBSIDIAN OPS (다크 상황실)${themePref === 'dark' ? ' · 적용 중' : ''}`,
-        sub: '야간 지휘 상황실 · 홀로그램 시안 HUD',
-        keywords: '다크 어두운 /theme dark obsidian',
-        icon: Moon,
-        run: () => onSetThemePref && onSetThemePref('dark'),
-      },
-      {
-        id: 'theme-system',
-        group: '듀얼 테마 (/theme)',
-        label: `시스템 설정 자동 추적${themePref === 'system' ? ` · 현재 ${theme}` : ''}`,
-        sub: 'OS 라이트/다크 환경 자동 동기화',
-        keywords: '시스템 자동 /theme system auto',
-        icon: Monitor,
-        run: () => onSetThemePref && onSetThemePref('system'),
-      },
-      {
         id: 'act-collect',
-        group: '시스템 제어',
-        label: '42개 채널 자료 수집 제어 센터',
-        sub: '실시간 수집 실행 · 오토세이브 주기 · 첨부 파싱',
-        keywords: '수집 동기화 /collect sync',
+        group: 'SYSTEM CONTROLS',
+        label: '42개 채널 수집 관제 센터',
+        sub: '실시간 스캔 · 헬스 매트릭스 · 첨부 파싱',
+        keywords: '수집 동기화 채널 헬스 collect sync',
         icon: RefreshCw,
         run: () => onOpenCollect(),
       },
-      {
-        id: 'act-watch',
-        group: '시스템 제어',
-        label: '워치리스트 · 실시간 경보 센터',
-        sub: '키워드 경보 규칙 · Webhook · 맞춤 RSS 2.0',
-        keywords: '워치 알림 경보 /watch alert',
-        icon: Crosshair,
-        run: () => onOpenWatch && onOpenWatch(),
-      },
-      {
-        id: 'act-ai',
-        group: '시스템 제어',
-        label: '로컬 AI 코파일럿 · MCP 연동 센터',
-        sub: '인용 기반 정책 Q&A · Ollama/LM Studio 설정',
-        keywords: 'ai 코파일럿 질문 /ask mcp',
-        icon: Bot,
-        run: () => onOpenAi && onOpenAi(),
-      },
-      {
-        id: 'act-motion',
-        group: '시스템 제어',
-        label: motionPaused ? '상황실 실시간 모션 재개' : '상황실 애니메이션 일시정지',
-        sub: '레이더 스윕·티커·3D 자전 모션 토글 (WCAG 2.2.2)',
-        keywords: '모션 정지 재생 /motion pause play',
-        icon: motionPaused ? Play : Pause,
-        run: () => onToggleMotion && onToggleMotion(),
-      },
+      ...(onOpenWatch
+        ? [
+            {
+              id: 'act-watch',
+              group: 'SYSTEM CONTROLS',
+              label: '워치리스트 시그널 알림 센터',
+              sub: '키워드 감시 센서 · Webhook · RSS',
+              keywords: '알림 워치리스트 감시 watch alert rss',
+              icon: Bell,
+              run: () => onOpenWatch(),
+            },
+          ]
+        : []),
+      ...(onOpenAi
+        ? [
+            {
+              id: 'act-ai',
+              group: 'SYSTEM CONTROLS',
+              label: '정책 AI 코어 & MCP 터미널',
+              sub: '근거 인용 Q&A · 로컬 Ollama/LM Studio',
+              keywords: 'ai 챗봇 질문 mcp ollama llm jarvis',
+              icon: Bot,
+              run: () => onOpenAi(),
+            },
+          ]
+        : []),
       {
         id: 'act-bookmarks',
-        group: '시스템 제어',
-        label: '저장한 자료(스크랩) 모아보기',
-        sub: '북마크된 정책 자료만 필터링',
+        group: 'SYSTEM CONTROLS',
+        label: '저장한 정책 도시에 모아보기',
+        sub: '북마크 전용 필터 활성화',
         keywords: '북마크 저장 스크랩 bookmark',
         icon: Bookmark,
         run: () => onToggleBookmarks(),
       },
+      ...(onToggleCalm
+        ? [
+            {
+              id: 'act-calm',
+              group: 'SYSTEM CONTROLS',
+              label: calmMode ? '라이브 모션·자동 순환 재생' : '모션 정지 (Calm Mode)',
+              sub: '회전·펄스·자동 스포트라이트 즉시 토글',
+              keywords: '모션 정지 calm pause auto motion',
+              icon: calmMode ? Play : Pause,
+              run: () => onToggleCalm(),
+            },
+          ]
+        : []),
+      {
+        id: 'act-theme',
+        group: 'SYSTEM CONTROLS',
+        label: theme === 'dark' ? '라이트 택티컬 테마로 전환' : '다크 상황실 HUD로 전환',
+        sub: '화면 테마 즉시 전환',
+        keywords: '다크 라이트 테마 theme dark light',
+        icon: theme === 'dark' ? Sun : Moon,
+        run: () => onToggleTheme(),
+      },
       {
         id: 'act-reset',
-        group: '시스템 제어',
-        label: '모든 검색어 · 지역 · 필터 초기화',
-        sub: '전체 관제 상태로 복귀',
-        keywords: '초기화 리셋 /reset',
+        group: 'SYSTEM CONTROLS',
+        label: '모든 검색어 · 필터 초기화',
+        sub: '전체 범위 복귀',
+        keywords: '초기화 리셋 reset clear',
         icon: RotateCcw,
         run: () => onResetFilters(),
       },
@@ -315,16 +247,15 @@ export default function CommandPalette({
       }
     });
 
-    // 4. 12대 교육정책 분야 빠른 필터
     POLICY_CATEGORY_OPTIONS.filter((c) => c.value !== '전체').forEach((cat) => {
       if (!q || cat.label.toLowerCase().includes(q) || cat.value.toLowerCase().includes(q)) {
         result.push({
           id: `cat-${cat.value}`,
-          group: '분야별 빠른 필터',
-          label: `${cat.label} 정책 필터`,
+          group: 'DOMAINS',
+          label: `${cat.label} 필터 적용`,
           sub: cat.value,
           colorVar: cat.colorVar,
-          icon: ArrowRight,
+          icon: getCategoryIcon(cat.value),
           run: () => onSelectCategory(cat.value),
         });
       }
@@ -335,19 +266,17 @@ export default function CommandPalette({
     query,
     documents,
     theme,
-    themePref,
-    motionPaused,
+    calmMode,
     onApplySearch,
     onOpenPolicy,
     onNavigateView,
-    onChangeMapMode,
-    onFocusRegion,
-    onSetThemePref,
+    onNavigateIntelLens,
     onOpenCollect,
-    onOpenAi,
     onOpenWatch,
-    onToggleMotion,
+    onOpenAi,
     onToggleBookmarks,
+    onToggleCalm,
+    onToggleTheme,
     onResetFilters,
     onSelectCategory,
   ]);
@@ -386,12 +315,14 @@ export default function CommandPalette({
     <AppDialog
       open={open}
       onOpenChange={handleOpenChange}
-      maxWidthClass="max-w-[620px]"
-      ariaLabel="J.A.R.V.I.S. 커맨드 콘솔"
+      maxWidthClass="max-w-[580px]"
+      ariaLabel="통합 명령 팔레트"
     >
-      <div className="flex items-center gap-2.5 border-b border-[var(--border-default)] px-4 h-13">
-        <Search size={16} className="shrink-0 text-[var(--accent)]" />
+      <div className="flex items-center gap-2.5 border-b border-[var(--border-default)] px-4 h-12">
+        <Search size={15} className="shrink-0 text-[var(--accent)]" />
         <input
+          id="kepass-command-input"
+          name="command"
           ref={inputRef}
           type="text"
           autoFocus
@@ -401,7 +332,7 @@ export default function CommandPalette({
             setActiveIndex(0);
           }}
           onKeyDown={handleKeyDown}
-          placeholder="정책 검색 또는 명령 입력 (/focus 서울, /map globe, /theme dark, /ask ...)"
+          placeholder="모듈 이동, 정책 검색, 필터, 수집, AI 명령..."
           className="w-full min-w-0 bg-transparent text-[13.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
         />
         {query && (
@@ -411,31 +342,30 @@ export default function CommandPalette({
               setQuery('');
               inputRef.current?.focus();
             }}
-            className="inline-flex h-6 w-6 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+            className="inline-flex h-6 w-6 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
             aria-label="검색어 지우기"
           >
             <X size={13} />
           </button>
         )}
-        <kbd className="hidden sm:inline-flex items-center rounded-[5px] border border-[var(--border-default)] bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--text-muted)]">
+        <kbd className="hidden sm:inline-flex items-center rounded-[5px] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[var(--text-muted)]">
           ESC
         </kbd>
       </div>
 
-      {/* 명령 리스트 */}
-      <div className="hud-scroll max-h-[60vh] p-2">
+      <div className="max-h-[390px] overflow-y-auto p-2">
         {grouped.length === 0 ? (
-          <div className="py-10 text-center text-[13px] text-[var(--text-muted)]">
+          <div className="py-10 text-center text-[12.5px] text-[var(--text-muted)]">
             일치하는 정책이나 명령이 없습니다.
           </div>
         ) : (
           grouped.map(([groupName, groupItems]) => (
             <div key={groupName} className="mb-2 last:mb-0">
-              <div className="hud-eyebrow px-2.5 py-1.5">{groupName}</div>
+              <div className="px-2.5 py-1 hud-mono-label text-[var(--text-dim)]">{groupName}</div>
               <div className="flex flex-col gap-0.5">
                 {groupItems.map((item) => {
                   const Icon = item.icon;
-                  const active = item.flatIndex === safeIndex;
+                  const isActive = item.flatIndex === safeIndex;
                   return (
                     <button
                       key={item.id}
@@ -443,37 +373,39 @@ export default function CommandPalette({
                       onMouseEnter={() => setActiveIndex(item.flatIndex)}
                       onClick={() => executeItem(item)}
                       className={cn(
-                        'flex w-full items-center justify-between gap-3 rounded-[9px] px-2.5 py-2 text-left transition-colors',
-                        active
+                        'flex w-full items-center justify-between gap-3 rounded-[9px] px-2.5 py-1.5 text-left transition-colors',
+                        isActive
                           ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
                           : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
                       )}
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
-                        {item.colorVar ? (
-                          <span
-                            className="h-2.5 w-2.5 shrink-0 rounded-full"
-                            style={{ backgroundColor: item.colorVar }}
-                          />
-                        ) : (
-                          <Icon
-                            size={15}
-                            className={cn(
-                              'shrink-0',
-                              active ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
-                            )}
-                          />
-                        )}
+                        <span
+                          className={cn(
+                            'flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] border',
+                            isActive
+                              ? 'border-[var(--accent-border)] bg-[var(--accent)] text-[var(--text-inverse)]'
+                              : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)]'
+                          )}
+                          style={!isActive && item.colorVar ? { color: item.colorVar } : undefined}
+                        >
+                          <Icon size={13.5} />
+                        </span>
                         <div className="min-w-0">
-                          <div className="truncate text-[13px] font-semibold">{item.label}</div>
+                          <div className="truncate text-[12.5px] font-semibold">{item.label}</div>
                           {item.sub && (
-                            <div className="truncate text-[11px] text-[var(--text-muted)]">
+                            <div
+                              className={cn(
+                                'truncate text-[11px]',
+                                isActive ? 'opacity-80' : 'text-[var(--text-muted)]'
+                              )}
+                            >
                               {item.sub}
                             </div>
                           )}
                         </div>
                       </div>
-                      {active && <CornerDownLeft size={13} className="shrink-0 opacity-75" />}
+                      {isActive && <CornerDownLeft size={12.5} className="shrink-0 opacity-75" />}
                     </button>
                   );
                 })}
@@ -483,16 +415,13 @@ export default function CommandPalette({
         )}
       </div>
 
-      {/* 하단 단축키 힌트 바 */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] bg-[var(--bg-subtle)]/55 px-4 py-2 font-mono text-[10.5px] text-[var(--text-muted)]">
+      <div className="flex items-center justify-between border-t border-[var(--border-subtle)] bg-[var(--bg-void)]/70 px-4 py-1.5 font-mono text-[10px] text-[var(--text-dim)]">
         <div className="flex items-center gap-3">
-          <span>↑↓ 이동</span>
-          <span>↵ 실행</span>
-          <span>1-4 모드</span>
-          <span>M 지도</span>
-          <span>T 테마</span>
+          <span>↑↓ NAV</span>
+          <span>↵ EXEC</span>
+          <span>1-4 VIEW</span>
         </div>
-        <span className="text-[var(--accent)] font-bold">K-EPASS COMMAND CORE</span>
+        <span>K-EPASS COMMAND ORB</span>
       </div>
     </AppDialog>
   );

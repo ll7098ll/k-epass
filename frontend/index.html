@@ -1,40 +1,29 @@
 <!doctype html>
-<html lang="ko" data-theme="light">
+<html lang="ko" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
-    <meta name="color-scheme" content="light dark" />
-    <script>
-      (function () {
-        try {
-          var pref = localStorage.getItem('kepass_theme_pref') || localStorage.getItem('eduradar_theme') || 'light';
-          var sysDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-          var resolved = pref === 'system' ? (sysDark ? 'dark' : 'light') : (pref === 'dark' ? 'dark' : 'light');
-          document.documentElement.setAttribute('data-theme', resolved);
-          var meta = document.querySelector('meta[name="color-scheme"]');
-          if (meta) meta.setAttribute('content', pref === 'system' ? 'light dark' : resolved);
-        } catch (e) {
-          document.documentElement.setAttribute('data-theme', 'light');
-        }
-      })();
-    </script>
+    <meta name="color-scheme" content="dark light" />
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#eff4fa" />
-    <title>K-EPASS · 교육정책 통합 상황실</title>
+    <meta name="theme-color" content="#0b0f18" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#f2f5f9" media="(prefers-color-scheme: light)" />
+    <title>K-EPASS · 교육정책 인텔리전스 관제</title>
     <meta
       name="description"
-      content="대한민국 교육부, 전국 16개 시도교육청, 연구기관 및 해외 11개국 교육정책을 실시간 지도·지식연결망·텔레메트리로 관제하는 K-EPASS 상황실"
+      content="대한민국 교육부, 전국 시도교육청, 연구기관 및 해외 교육당국의 교육정책을 실시간 수집·분석하는 K-EPASS 정책 인텔리전스 상황실"
     />
+    <script>
+      try {
+        var t = localStorage.getItem('kepass_hud_theme') || 'dark';
+        document.documentElement.setAttribute('data-theme', t === 'light' ? 'light' : 'dark');
+        var calm = localStorage.getItem('kepass_calm_mode') === 'true';
+        if (calm) document.documentElement.setAttribute('data-calm', 'true');
+      } catch (e) {}
+    </script>
     <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       rel="stylesheet"
       href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-gov-dynamic-subset.min.css"
-    />
-    <link
-      rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap"
     />
   </head>
   <body>
