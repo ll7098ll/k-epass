@@ -1,10 +1,13 @@
 """
-교육정책 특화 키워드 추출 · 워드클라우드 · 동시출현 연결망 · 인사이트 합성 엔진.
+교육정책 특화 키워드 추출 · 패싯 온톨로지 · 워드클라우드 · 동시출현 연결망 · 인사이트 합성 엔진 (v3.5).
 
-외부 무거운 NLP 라이브러리 없이 순수 Python 표준 라이브러리만으로
-보일러플레이트 제거, 교육정책 복합명사 사전 매칭, 한국어 조사 정제,
-TF-IDF 가중치, 동시출현(Co-occurrence) 그래프, 가중 레이블 전파 군집 탐지,
-사실 기반 정책 인사이트 요약을 빠르게(<150ms / 500건) 수행합니다.
+핵심 개선 (v3.5):
+1. 5대 정책 패싯(제도·사업 / 법령·규제 / 재정·자원 / 현안·대상 / 국제·비교) × 175+ 정선 정책 용어 온톨로지
+2. 정책 복합명사 패턴 마이너(법령·기본계획·교부금·특구·전형·지원사업 등 신규 정책명 자동 포착)
+3. Policy-First 기본 모드(keyword_mode='policy'): 행사·홍보·인물·단독지명·용언 어간 잡음을 원천 차단하고,
+   필요 시 'broad' 확장 탐색 모드로 전환 가능
+4. 본문 + 첨부 공문서(attachment_text) 통합 분석 & 정책 중요도 가중 스코어링(HIGH/입법/연구 우대)
+5. 동시출현 연결망 Jaccard + PMI(점별 상호정보량) 결합 강도 & 백엔드-정적 단일 사전(export_taxonomy_payload)
 """
 
 from __future__ import annotations
@@ -29,110 +32,174 @@ BOILERPLATE_PATTERNS = [
     re.compile(r"관련\s*주요\s*추진\s*세부\s*내용입니다\.?"),
     re.compile(r"[^\n\.]{0,45}공식\s*(?:웹사이트|홈페이지|홍보관|보도자료실)[^\n\.]*(?:열람하실|확인하실|제공합니다|게시물입니다|보도자료입니다|공문서입니다)[^\n\.]*\.?"),
     re.compile(r"\(?본문\s*미수집[^\n\)]*\)?"),
+    re.compile(r"\(?언론\s*기사\s*핵심\s*발췌[^\n\)]*\)?"),
     re.compile(r"원문\s*링크에서\s*확인하십시오\.?"),
-    # Google News / RSS 제목 끝의 ' - 언론사명' 꼬리표 제거
     re.compile(r"\s+[-–—]\s+[가-힣A-Za-z0-9\s\.&]{2,24}$"),
-    # 게시판 경로 꼬리표 ('> 뉴스', '> 보도자료')
     re.compile(r"\s*>\s*(?:뉴스|보도자료|공지사항|소식)\s*$"),
 ]
 
 # =============================================================================
-# 2. 교육정책 도메인 복합 용어 사전 (정규화 대표명 -> 매칭 패턴 목록)
+# 2. 5대 교육정책 패싯(Facet) 정의 및 정책 용어 온톨로지
 # =============================================================================
-DOMAIN_LEXICON: dict[str, list[str]] = {
-    # AI · 디지털 · 에듀테크
-    "AI 디지털교과서": ["ai 디지털교과서", "ai디지털교과서", "인공지능 디지털교과서", "디지털교과서"],
-    "생성형 AI": ["생성형 ai", "생성형ai", "생성형 인공지능", "generative ai"],
-    "AI": ["ai", "인공지능", "artificial intelligence", "ai 교육", "ai교육", "인공지능 교육", "ai 전환", "ai전환", "ai시대", "ai 시대"],
-    "디지털 전환": ["디지털 전환", "디지털전환", "디지털 대전환", "digital transformation"],
-    "디지털 리터러시": ["디지털 리터러시", "디지털 역량", "digital literacy"],
-    "디지털새싹": ["디지털새싹"],
-    "에듀테크": ["에듀테크", "edtech", "edu-tech"],
-    "하이러닝": ["하이러닝"],
-    "소프트웨어·코딩": ["소프트웨어", "sw교육", "코딩", "컴퓨팅"],
-    "오픈액세스": ["오픈액세스", "open access"],
-    "사이버대": ["사이버대", "사이버대학", "원격대학"],
-    "메타버스": ["메타버스", "metaverse"],
-    "빅데이터·데이터": ["빅데이터", "학습데이터", "교육데이터"],
+POLICY_FACETS: list[dict[str, str]] = [
+    {"id": "program", "label": "제도·사업", "desc": "핵심 교육제도·국정과제·정책사업"},
+    {"id": "law", "label": "법령·규제", "desc": "교육관계법·개정안·시행령·입법예고"},
+    {"id": "finance", "label": "재정·자원", "desc": "교부금·예산·장학금·시설·정원"},
+    {"id": "issue", "label": "현안·대상", "desc": "현장 쟁점·안전·복지·취약계층"},
+    {"id": "global", "label": "국제·비교", "desc": "OECD·UNESCO·PISA·해외 교육정책"},
+]
+FACET_LABEL_MAP: dict[str, str] = {f["id"]: f["label"] for f in POLICY_FACETS}
+FACET_LABEL_MAP["general"] = "일반 현안"
 
-    # 대입 · 평가 · 교육과정
-    "수능": ["수능", "대학수학능력시험"],
-    "부정행위": ["수능 부정행위", "부정행위", "응시 제한", "응시제한"],
-    "대입": ["대입", "대학입시", "입시", "원서접수"],
-    "수시": ["수시", "수시체제", "수시모집"],
-    "정시": ["정시", "정시모집"],
-    "내신": ["내신", "내신 5등급", "내신평가"],
-    "고교학점제": ["고교학점제"],
-    "교육과정": ["교육과정", "2022 개정", "개정 교육과정", "curriculum"],
-    "서·논술형 평가": ["서·논술형", "서ㆍ논술형", "서논술형", "논술형 평가"],
-    "기초학력": ["기초학력", "학습지원"],
-    "진로·진학": ["진로체험", "진로교육", "진로진학", "진로", "진학률", "진학"],
-    "사교육": ["사교육", "사교육비"],
-    "학력평가": ["학력평가", "학업성취도", "성취도 평가"],
+# 대표명 -> (패싯 ID, [매칭 변형어 목록])
+POLICY_ONTOLOGY: dict[str, tuple[str, list[str]]] = {
+    # -------------------------------------------------------------------------
+    # A. 제도 · 사업 (program)
+    # -------------------------------------------------------------------------
+    "AI 디지털교과서": ("program", ["ai 디지털교과서", "ai디지털교과서", "인공지능 디지털교과서", "디지털교과서", "aidt"]),
+    "생성형 AI": ("program", ["생성형 ai", "생성형ai", "생성형 인공지능", "generative ai", "chatgpt", "llm"]),
+    "AI": ("program", ["ai", "인공지능", "artificial intelligence", "ai 교육", "ai교육", "인공지능 교육", "ai 전환", "ai전환", "ai시대", "ai 시대", "ai 중점학교", "ai 선도학교"]),
+    "디지털 전환": ("program", ["디지털 전환", "디지털전환", "디지털 대전환", "digital transformation", "디지털 기반 교육혁신", "디지털 교육혁신"]),
+    "디지털 리터러시": ("program", ["디지털 리터러시", "디지털 역량", "디지털 문해력", "ai 리터러시", "digital literacy"]),
+    "디지털 선도학교": ("program", ["디지털 선도학교", "디지털 기반 교육혁신 선도학교", "선도학교"]),
+    "디지털새싹": ("program", ["디지털새싹"]),
+    "에듀테크": ("program", ["에듀테크", "edtech", "edu-tech", "에듀테크 소프트랩", "코스웨어"]),
+    "하이러닝": ("program", ["하이러닝"]),
+    "다채움": ("program", ["다채움"]),
+    "서울런": ("program", ["서울런"]),
+    "소프트웨어·코딩": ("program", ["소프트웨어", "sw교육", "코딩교육", "코딩", "컴퓨팅 사고력", "정보교육"]),
+    "오픈액세스": ("program", ["오픈액세스", "open access"]),
+    "사이버대": ("program", ["사이버대", "사이버대학", "원격대학", "k-mooc", "케이무크"]),
+    "메타버스": ("program", ["메타버스", "metaverse"]),
+    "빅데이터·데이터": ("program", ["빅데이터", "학습데이터", "교육데이터", "교육행정정보시스템", "나이스", "neis"]),
 
-    # 고등교육 · 대학 · 연구
-    "BK21": ["bk21", "5단계 bk21"],
-    "글로컬대학": ["글로컬대학", "글로컬"],
-    "RISE": ["rise", "라이즈"],
-    "고등교육법": ["고등교육법"],
-    "초중등교육법": ["초중등교육법"],
-    "특성화대학": ["특성화대학", "첨단산업 특성화"],
-    "첨단산업": ["첨단산업", "반도체", "바이오", "이차전지"],
-    "의대정원": ["의대정원", "의대 정원", "의과대학"],
-    "무전공": ["무전공", "전공자율선택"],
-    "장학금": ["장학금", "국가장학금", "학자금", "scholarship", "scholarships"],
-    "대학": ["대학", "고등교육", "국립대", "사립대", "전문대"],
-    "산학협력": ["산학연", "산학협력"],
+    "수능": ("program", ["수능", "대학수학능력시험", "모의평가", "6월 모평", "9월 모평"]),
+    "대입": ("program", ["대입", "대학입시", "입시", "대입제도", "대입전형", "2028 대입", "대입개편", "원서접수"]),
+    "수시": ("program", ["수시", "수시체제", "수시모집", "학생부종합전형", "학종", "학생부교과"]),
+    "정시": ("program", ["정시", "정시모집"]),
+    "내신": ("program", ["내신", "내신 5등급", "내신 5등급제", "내신평가", "절대평가", "상대평가"]),
+    "학교생활기록부": ("program", ["학교생활기록부", "학생부", "생기부"]),
+    "고교학점제": ("program", ["고교학점제", "고교 학점제", "최소 성취수준 보장"]),
+    "교육과정": ("program", ["교육과정", "2022 개정", "2022 개정 교육과정", "개정 교육과정", "국가교육과정", "curriculum"]),
+    "서·논술형 평가": ("program", ["서·논술형", "서ㆍ논술형", "서논술형", "논술형 평가", "서술형 평가"]),
+    "IB 교육": ("program", ["ib 교육", "ib교육", "ib 학교", "ib학교", "국제바칼로레아"]),
+    "학력평가": ("program", ["학력평가", "학업성취도", "성취도 평가", "맞춤형 학업성취도", "국가수준 학업성취도"]),
+    "수업혁신": ("program", ["수업혁신", "수업 나눔", "질문하는 학교", "토론수업", "프로젝트 수업", "수업·평가 혁신", "수업"]),
+    "진로·진학": ("program", ["진로체험", "진로교육", "진로진학", "진로", "진학률", "진학", "자유학기제", "자유학년제"]),
+    "독서·인문": ("program", ["독서교육", "독서", "인문교육", "인문학", "글쓰기 교육", "독서인문"]),
+    "생태·기후교육": ("program", ["생태전환", "생태전환교육", "기후변화", "탄소중립", "환경교육", "탄소중립 중점학교"]),
+    "현장체험학습": ("program", ["현장체험학습", "수학여행", "체험학습 안전"]),
+    "학교체육·예술": ("program", ["학교체육", "학교스포츠클럽", "학교예술교육", "문화예술교육"]),
 
-    # 복지 · 돌봄 · 영유아 · 특수 · 다문화
-    "늘봄학교": ["늘봄학교", "늘봄"],
-    "유보통합": ["유보통합"],
-    "영유아·보육": ["영유아", "유치원", "어린이집", "보육"],
-    "방과후·돌봄": ["방과후", "돌봄", "돌봄교실"],
-    "학생맞춤통합지원": ["학생맞춤통합지원", "맞춤통합지원"],
-    "특수교육": ["특수교육", "특수학교", "장애학생", "발달장애", "특수교육대상"],
-    "다문화교육": ["다문화", "이주배경", "한국어학급"],
-    "한국어교육": ["한국어교육", "한국어교사", "세종학당"],
-    "교육격차": ["교육격차", "학습격차", "교육불평등"],
-    "교육복지": ["교육복지", "취약계층", "교육급여"],
+    "BK21": ("program", ["bk21", "4단계 bk21", "5단계 bk21"]),
+    "글로컬대학": ("program", ["글로컬대학", "글로컬대학30", "글로컬"]),
+    "RISE": ("program", ["rise", "라이즈", "지역혁신중심 대학지원체계"]),
+    "특성화대학": ("program", ["특성화대학", "첨단산업 특성화", "첨단분야 혁신융합대학"]),
+    "첨단산업": ("program", ["첨단산업", "반도체", "바이오", "이차전지", "첨단인재", "계약학과"]),
+    "의대정원": ("program", ["의대정원", "의대 정원", "의과대학", "지역의사제", "의학교육"]),
+    "무전공": ("program", ["무전공", "전공자율선택", "전공자율선택제", "자유전공학부"]),
+    "지역인재전형": ("program", ["지역인재전형", "지역인재"]),
+    "산학협력": ("program", ["산학연", "산학협력", "링크 3.0", "linc", "캠퍼스 혁신파크"]),
+    "대학": ("program", ["대학", "고등교육", "국립대", "사립대", "전문대", "전문대학", "대학혁신지원사업", "대학평가", "대학구조개혁"]),
 
-    # 교권 · 안전 · 학교문화
-    "학교폭력": ["학교폭력", "학폭", "어울림"],
-    "교권보호": ["교권보호", "교권", "교육활동 보호", "교육활동보호", "교원보호"],
-    "학교안전": ["학교안전", "안전한 학교", "안전 점검", "무단침입", "외부인", "재난안전", "소방안전", "school safety"],
-    "마음건강": ["마음건강", "정서지원", "심리상담", "생명존중", "위클래스", "mental health"],
-    "학교급식": ["급식", "학교급식", "급식 위생"],
-    "교원연수": ["교원연수", "교원 연수", "교사 연수", "직무연수", "리더십 연수", "연수"],
-    "교원": ["교원", "교사", "교총", "전교조", "선생님"],
-    "학부모": ["학부모", "보호자", "자녀교육", "양육"],
+    "늘봄학교": ("program", ["늘봄학교", "늘봄", "늘봄전담사", "초등전일제", "온동네 초등돌봄"]),
+    "유보통합": ("program", ["유보통합", "영유아학교", "유보통합 시범"]),
+    "방과후·돌봄": ("program", ["방과후", "방과후학교", "돌봄", "돌봄교실", "거점형 돌봄"]),
+    "학생맞춤통합지원": ("program", ["학생맞춤통합지원", "맞춤통합지원", "학맞통"]),
+    "직업계고": ("program", ["직업계고", "마이스터고", "특성화고", "협약형 특성화고", "취·창업", "취업지원", "현장실습", "도제학교"]),
+    "자율형 공립고": ("program", ["자율형 공립고", "자공고", "자공고 2.0", "자율형 공립고 2.0"]),
+    "특목·자사고": ("program", ["자사고", "외고", "국제고", "과학고", "영재학교", "영재고", "고교체제 개편", "고교체제"]),
+    "교육발전특구": ("program", ["교육발전특구", "교육자유특구", "교육특구"]),
+    "학교복합시설": ("program", ["학교복합시설", "복합시설"]),
+    "그린스마트미래학교": ("program", ["그린스마트미래학교", "그린스마트", "공간재구조화", "공간혁신"]),
+    "평생교육": ("program", ["평생교육", "평생학습", "성인학습", "문해교육", "학점은행제", "평생교육바우처", "adult skills"]),
+    "교원연수": ("program", ["교원연수", "교원 연수", "교사 연수", "직무연수", "리더십 연수", "수석교사", "연수"]),
+    "교원인사·임용": ("program", ["교원임용", "교사 임용", "임용시험", "교장공모제", "교원승진", "교원능력개발평가", "교원평가"]),
+    "국제교류": ("program", ["국제교류", "해외연수", "글로벌 역량", "유학생 유치", "스터디 코리아", "외국인 유학생", "국제협력"]),
+    "국가교육위원회": ("program", ["국가교육위원회", "국교위", "중장기 국가교육발전계획"]),
 
-    # 학교유형 · 지역 · 예산 · 정책
-    "직업계고": ["직업계고", "마이스터고", "특성화고", "취·창업", "취업지원"],
-    "자율형 공립고": ["자율형 공립고", "자공고"],
-    "교육발전특구": ["교육발전특구"],
-    "폐교 활용": ["폐교 활용", "폐교"],
-    "교육예산": ["교육예산", "교육재정", "지방교육재정교부금", "예산", "funding"],
-    "평생교육": ["평생교육", "평생학습", "성인학습", "adult skills"],
-    "독서·인문": ["독서교육", "독서", "인문교육", "인문학", "글쓰기"],
-    "생태·기후교육": ["생태전환", "기후변화", "탄소중립", "환경교육"],
-    "국제교류": ["국제교류", "해외연수", "글로벌 역량", "국제세미나", "국제협력"],
-    "수업혁신": ["수업혁신", "수업 나눔", "질문하는 학교", "토론수업", "프로젝트 수업", "수업"],
-    "인성·민주시민": ["인성교육", "민주시민", "시민교육", "청렴"],
+    # -------------------------------------------------------------------------
+    # B. 법령 · 규제 (law)
+    # -------------------------------------------------------------------------
+    "고등교육법": ("law", ["고등교육법"]),
+    "초중등교육법": ("law", ["초중등교육법", "초·중등교육법"]),
+    "교육기본법": ("law", ["교육기본법"]),
+    "교원지위법": ("law", ["교원지위법", "교원의 지위 향상 및 교육활동 보호를 위한 특별법"]),
+    "학교폭력예방법": ("law", ["학교폭력예방법", "학교폭력예방 및 대책에 관한 법률"]),
+    "유아교육법": ("law", ["유아교육법"]),
+    "사립학교법": ("law", ["사립학교법", "사학법"]),
+    "지방교육재정교부금법": ("law", ["지방교육재정교부금법", "교부금법"]),
+    "특수교육법": ("law", ["특수교육법", "장애인 등에 대한 특수교육법"]),
+    "평생교육법": ("law", ["평생교육법"]),
+    "학교안전법": ("law", ["학교안전법", "학교안전사고 예방 및 보상에 관한 법률"]),
+    "기초학력보장법": ("law", ["기초학력보장법", "기초학력 보장법"]),
+    "학원법": ("law", ["학원법", "학원의 설립·운영 및 과외교습에 관한 법률"]),
+    "교육공무원법": ("law", ["교육공무원법"]),
+    "입법예고": ("law", ["입법예고", "행정예고"]),
+    "시행령 개정": ("law", ["시행령", "시행규칙", "일부개정령안"]),
+    "법률 개정안": ("law", ["일부개정법률안", "개정안", "특별법", "본회의 통과", "법안소위", "교육조례"]),
 
-    # 글로벌 / 영문 교육정책 핵심어
-    "PISA": ["pisa"],
-    "OECD": ["oecd"],
-    "UNESCO": ["unesco"],
-    "Higher Education": ["higher education", "higher ed", "university", "universities", "college"],
-    "Early Childhood": ["early childhood", "early years", "preschool", "childcare"],
-    "Teacher Policy": ["teachers", "teacher", "teaching", "educators"],
-    "Skills & Vocational": ["adult skills", "vocational", "apprenticeship", "workforce", "skillmap", "skills"],
-    "Student Assessment": ["assessment", "student performance", "pisa scores", "test scores", "exam"],
-    "Education Equity": ["equity", "civil rights", "inclusion", "inclusive", "disadvantaged"],
-    "Deep Learning": ["deep learning", "machine learning", "reinforcement learning", "transformer", "multimodal"],
-    "STEM": ["stem", "science education", "mathematics"],
-    "School Policy": ["independent schools", "public schools", "school reform", "school funding"],
+    # -------------------------------------------------------------------------
+    # C. 재정 · 자원 (finance)
+    # -------------------------------------------------------------------------
+    "교육예산": ("finance", ["교육예산", "교육재정", "예산안", "추가경정예산", "추경", "예산", "funding"]),
+    "지방교육재정교부금": ("finance", ["지방교육재정교부금", "교육교부금", "교부금", "보통교부금", "특별교부금"]),
+    "고등평생교육특별회계": ("finance", ["고등·평생교육지원특별회계", "고등평생교육지원특별회계", "고특회계"]),
+    "유아교육지원특별회계": ("finance", ["유아교육지원특별회계", "유특회계"]),
+    "장학금": ("finance", ["장학금", "국가장학금", "근로장학금", "학자금", "학자금 대출", "scholarship", "scholarships"]),
+    "대학 등록금": ("finance", ["등록금", "등록금 인상", "등록금 동결", "등록금 상한"]),
+    "사교육": ("finance", ["사교육", "사교육비", "사교육 경감", "사교육 카르텔"]),
+    "교육급여": ("finance", ["교육급여", "교육바우처", "자유수강권", "교육비 지원"]),
+    "학교급식": ("finance", ["급식", "학교급식", "무상급식", "급식 위생", "급식실"]),
+    "폐교 활용": ("finance", ["폐교 활용", "폐교", "폐교재산"]),
+    "교원정원·수급": ("finance", ["교원정원", "교원 정원", "교원 수급", "교사 정원", "학급당 학생수", "과밀학급"]),
+
+    # -------------------------------------------------------------------------
+    # D. 현안 · 대상 (issue)
+    # -------------------------------------------------------------------------
+    "기초학력": ("issue", ["기초학력", "기초학력 보장", "학습지원", "두드림학교", "느린학습자", "경계선지능", "난독증"]),
+    "부정행위": ("issue", ["수능 부정행위", "부정행위", "응시 제한", "응시제한", "대리시험"]),
+    "학교폭력": ("issue", ["학교폭력", "학폭", "학폭 전담조사관", "학교폭력 전담조사관", "학교폭력 실태조사", "사이버폭력", "딥페이크"]),
+    "교권보호": ("issue", ["교권보호", "교권", "교육활동 보호", "교육활동보호", "교원보호", "교권보호위원회", "악성민원", "무고성 아동학대"]),
+    "학교안전": ("issue", ["학교안전", "안전한 학교", "안전 점검", "무단침입", "외부인 출입", "재난안전", "소방안전", "통학로 안전", "어린이보호구역", "school safety"]),
+    "마음건강": ("issue", ["마음건강", "정서지원", "심리상담", "생명존중", "위클래스", "wee클래스", "정서위기", "학생 마음건강", "mental health"]),
+    "특수교육": ("issue", ["특수교육", "특수학교", "특수학급", "장애학생", "발달장애", "특수교육대상", "통합교육"]),
+    "다문화교육": ("issue", ["다문화", "다문화교육", "이주배경", "이주배경학생", "한국어학급"]),
+    "한국어교육": ("issue", ["한국어교육", "한국어교사", "세종학당", "한국어반"]),
+    "교육격차": ("issue", ["교육격차", "학습격차", "교육불평등", "디지털 격차"]),
+    "교육복지": ("issue", ["교육복지", "취약계층", "교육복지우선지원"]),
+    "영유아·보육": ("issue", ["영유아", "유치원", "어린이집", "보육", "무상보육", "누리과정"]),
+    "학령인구 감소": ("issue", ["학령인구", "학령인구 감소", "저출생", "소규모학교", "학교 통폐합", "적정규모학교", "농어촌학교"]),
+    "교원업무경감": ("issue", ["교원업무경감", "교사 업무경감", "행정업무 경감", "학교행정업무"]),
+    "스마트폰·미디어 규제": ("issue", ["스마트폰 제한", "교내 스마트폰", "스마트폰 사용 제한", "phones in schools", "미디어 과의존", "스마트폰"]),
+    "교원": ("issue", ["교원", "교사", "교총", "전교조", "교사노조", "선생님"]),
+    "학부모": ("issue", ["학부모", "보호자", "자녀교육", "양육"]),
+    "인성·민주시민": ("issue", ["인성교육", "민주시민", "시민교육", "청렴", "학교자치", "학생자치"]),
+    "위기학생·대안교육": ("issue", ["위기학생", "대안교육", "대안학교", "학교 밖 청소년", "학업중단"]),
+
+    # -------------------------------------------------------------------------
+    # E. 국제 · 비교 (global)
+    # -------------------------------------------------------------------------
+    "PISA": ("global", ["pisa", "국제학업성취도평가"]),
+    "OECD": ("global", ["oecd"]),
+    "UNESCO": ("global", ["unesco", "유네스코"]),
+    "World Bank": ("global", ["world bank", "세계은행"]),
+    "Higher Education": ("global", ["higher education", "higher ed", "university", "universities", "college", "tertiary education"]),
+    "Early Childhood": ("global", ["early childhood", "early years", "preschool", "childcare", "kindergarten"]),
+    "Teacher Policy": ("global", ["teachers", "teacher", "teaching", "educators", "teacher workforce", "teacher shortage"]),
+    "Skills & Vocational": ("global", ["adult skills", "vocational", "apprenticeship", "workforce", "skillmap", "tvet", "skills"]),
+    "Student Assessment": ("global", ["assessment", "student performance", "pisa scores", "test scores", "exam", "gcse", "qualifications"]),
+    "Education Equity": ("global", ["equity", "civil rights", "inclusion", "inclusive", "disadvantaged", "send"]),
+    "Deep Learning": ("global", ["deep learning", "machine learning", "reinforcement learning", "transformer", "multimodal"]),
+    "STEM": ("global", ["stem", "science education", "mathematics"]),
+    "School Policy": ("global", ["independent schools", "public schools", "school reform", "school governance", "education reform"]),
+    "School Funding": ("global", ["school funding", "education funding", "education budget", "student loans", "tuition"]),
+    "AI in Education": ("global", ["ai in education", "educational ai", "intelligent tutoring", "learning analytics"]),
 }
+
+# 하위 호환: 기존 DOMAIN_LEXICON 및 패싯 맵 자동 생성
+DOMAIN_LEXICON: dict[str, list[str]] = {k: v[1] for k, v in POLICY_ONTOLOGY.items()}
+KEYWORD_FACET_MAP: dict[str, str] = {k: v[0] for k, v in POLICY_ONTOLOGY.items()}
 
 # 한·영 교차 언어 개념 매핑 (국내-해외 정책 연결망 브리지 & 글로벌 비교 공용)
 CROSS_LINGUAL_EQUIVALENTS: dict[str, str] = {
@@ -143,25 +210,118 @@ CROSS_LINGUAL_EQUIVALENTS: dict[str, str] = {
     "Student Assessment": "학력평가",
     "Education Equity": "교육격차",
     "Deep Learning": "AI",
+    "AI in Education": "AI",
     "School Policy": "교육과정",
+    "School Funding": "교육예산",
     "STEM": "수업혁신",
 }
 
-# 컴파일된 도메인 사전 및 변형어 -> 대표명 역색인
-_COMPILED_LEXICON: list[tuple[str, re.Pattern]] = []
+# 단일 패스 고속 매칭용 마스터 정규식 및 변형어 -> 대표명 역색인
 _VARIANT_TO_CANONICAL: dict[str, str] = {}
+_KO_VARIANTS: list[str] = []
+_EN_VARIANTS: list[str] = []
 for _canonical, _variants in DOMAIN_LEXICON.items():
     _VARIANT_TO_CANONICAL[_canonical.lower()] = _canonical
-    for _v in sorted(_variants, key=len, reverse=True):
-        _VARIANT_TO_CANONICAL[_v.lower()] = _canonical
-        if re.fullmatch(r"[a-z0-9\s\-&]+", _v):
-            _pat = re.compile(rf"(?<![a-z0-9]){re.escape(_v)}(?![a-z0-9])", re.IGNORECASE)
+    for _v in _variants:
+        _v_low = _v.lower()
+        if _v_low not in _VARIANT_TO_CANONICAL:
+            _VARIANT_TO_CANONICAL[_v_low] = _canonical
+        if re.fullmatch(r"[a-z0-9\s\-&]+", _v_low):
+            _EN_VARIANTS.append(_v_low)
         else:
-            _pat = re.compile(re.escape(_v), re.IGNORECASE)
-        _COMPILED_LEXICON.append((_canonical, _pat))
+            _KO_VARIANTS.append(_v_low)
+
+# 최장 변형어 우선 매칭 (예: 'ai 디지털교과서'가 'ai'보다 먼저 매칭)
+_KO_VARIANTS_SORTED = sorted(set(_KO_VARIANTS), key=len, reverse=True)
+_EN_VARIANTS_SORTED = sorted(set(_EN_VARIANTS), key=len, reverse=True)
+_KO_MASTER_RE = re.compile("|".join(re.escape(v) for v in _KO_VARIANTS_SORTED), re.IGNORECASE) if _KO_VARIANTS_SORTED else None
+_EN_MASTER_RE = (
+    re.compile(
+        r"(?<![a-z0-9])(?:" + "|".join(re.escape(v) for v in _EN_VARIANTS_SORTED) + r")(?![a-z0-9])",
+        re.IGNORECASE,
+    )
+    if _EN_VARIANTS_SORTED
+    else None
+)
+
+# 12대 카테고리 메타 라벨 (워드클라우드/연결망에서 키워드 노드로 혼입 방지)
+_CATEGORY_FALLBACK_LABELS = {
+    "AI/디지털 교육",
+    "대입·수능·평가",
+    "교육과정·수업",
+    "고등교육·대학",
+    "진로·직업·평생",
+    "유아·돌봄·복지",
+    "특수·다문화·포용",
+    "교원·연수·인사",
+    "교권/안전",
+    "교육행정·재정·자치",
+    "글로벌 교육동향",
+    "초중등교육",
+    "전체",
+    "미분류",
+}
 
 # =============================================================================
-# 3. 한국어 조사·접미 정제 & 한·영 불용어 사전
+# 3. 2계층 정책 복합명사 패턴 마이너 (사전 미등재 신규 정책명 자동 포착)
+# =============================================================================
+_LAW_SUFFIX_RE = re.compile(
+    r"^[가-힣·]{2,14}(?:법|시행령|시행규칙|개정안|특별법|조례|법률안)$"
+)
+_FINANCE_SUFFIX_RE = re.compile(
+    r"^[가-힣·]{2,12}(?:교부금|특별회계|바우처|장학금|지원금|장려금|보조금|기금|수당)$"
+)
+_PROGRAM_SUFFIX_RE = re.compile(
+    r"^[가-힣A-Za-z0-9·]{2,14}(?:특구|학점제|등급제|전형|인증제|평가제|기본계획|종합계획|종합방안|지원사업|시범사업|선도학교|연구학교|중점학교|전담사|전담관|교육과정|플랫폼)$"
+)
+
+_COMPOUND_NOISE_PREFIXES = (
+    "교육부", "교육청", "시도교육청", "지원청", "서울", "경기", "부산", "인천",
+    "대구", "대전", "울산", "세종", "강원", "충북", "충남", "전북", "전남",
+    "광주", "경북", "경남", "제주", "우리", "이번", "올해", "내년", "모든",
+    "관련", "해당", "주요", "세부", "추진", "현장", "관내",
+)
+
+
+def classify_policy_compound_facet(token: str) -> str | None:
+    """
+    사전에 미등재된 한국어 복합명사가 명확한 정책·법령·재정·제도 패턴인지 판별하고
+    해당 패싯('law' | 'finance' | 'program')을 반환합니다. 아니면 None.
+    """
+    if not token or len(token) < 3 or len(token) > 16:
+        return None
+    if token in KO_STOPWORDS or token.lower() in KO_STOPWORDS:
+        return None
+    if any(token.startswith(p) and len(token) <= len(p) + 2 for p in _COMPOUND_NOISE_PREFIXES):
+        return None
+    # 단독 일반명사("기본계획", "법안", "개정안", "특별법", "전형", "플랫폼")는 제외 — 구체 정책 결합어만 허용
+    if token in {
+        "기본계획", "종합계획", "종합방안", "개정안", "특별법", "시행령", "시행규칙",
+        "법률안", "지원사업", "시범사업", "선도학교", "연구학교", "중점학교",
+        "지원금", "보조금", "장려금", "플랫폼", "교육과정", "조례", "전형", "수당", "기금",
+    }:
+        return None
+    if _LAW_SUFFIX_RE.match(token):
+        return "law"
+    if _FINANCE_SUFFIX_RE.match(token):
+        return "finance"
+    if _PROGRAM_SUFFIX_RE.match(token):
+        return "program"
+    return None
+
+
+def get_keyword_facet(keyword: str) -> str:
+    """키워드의 정책 패싯 ID('program'|'law'|'finance'|'issue'|'global'|'general')를 반환합니다."""
+    if keyword in KEYWORD_FACET_MAP:
+        return KEYWORD_FACET_MAP[keyword]
+    inferred = classify_policy_compound_facet(keyword)
+    if inferred:
+        return inferred
+    return "general"
+
+
+# =============================================================================
+# 4. 한국어 조사·접미 정제 & 비정책 불용어(행사·지명·인명·추상어·동사어간) 사전
 # =============================================================================
 KO_PARTICLES = (
     "으로부터", "에서부터", "으로서", "로써", "에서는", "에서도", "에게는",
@@ -198,9 +358,18 @@ KO_STOPWORDS = {
     "보도자료", "보도자료실", "공문서", "게시물", "게시물입니다", "홍보관", "소식",
     "기사", "뉴스", "단독", "속보", "자막뉴스", "공식", "홈페이지", "웹사이트", "공문",
     "배포", "자료", "제공", "확인", "열람", "세부", "주요", "내용", "핵심", "관련해",
-    "위촉", "위촉식", "시상", "개관", "출범", "체결", "협약", "업무협약", "방문",
-    # 지나치게 범용적인 메타 단어
+    "위촉", "위촉식", "시상", "시상식", "개관", "출범", "체결", "협약", "업무협약", "방문",
+    # 지나치게 범용적인 추상·메타 단어 (v3.5 대폭 확장)
     "교육", "학교", "학생", "지역", "전국", "우리", "아이", "미래", "시대", "변화",
+    "역량", "성장", "예방", "문화", "혁신", "성과", "거점", "선발", "지침", "공청회",
+    "청소년", "어린이", "아동", "가족", "민간", "바로", "이제", "본다", "생각", "실현",
+    "쓰는", "이끄", "길을", "마쳐", "덜고", "배로", "넘어", "건강하게", "나누다",
+    "공모", "공모전", "포럼", "캠프", "박람회", "축제", "대축제", "한마당", "전시회",
+    "작품전시회", "아카데미", "놀이터", "발표회", "제작발표회", "학술회의", "학술회",
+    "간담회", "설명회", "토론회", "심포지엄", "세미나", "경진대회", "우수사례",
+    "소통의", "수강생", "도내", "첫해", "지원율", "교직원", "교실", "유아", "초등",
+    "중등", "고등", "영어", "외국어", "글로벌", "독도", "안전", "과정", "규모", "생활",
+    "성인", "밀착형", "양성", "발간", "채점", "소관", "로봇", "사이트", "일자리",
     "올해", "내년", "작년", "금년", "상반기", "하반기", "최근", "현재", "앞으로", "이번",
     "지난", "최대", "최소", "이상", "이하", "약", "총", "각", "및", "등", "수", "것",
     "더", "모두", "모든", "다양한", "새로운", "안전한", "행복한", "건강한", "따뜻한",
@@ -209,14 +378,20 @@ KO_STOPWORDS = {
     "논의", "촉구", "통과", "추가", "집계", "증액", "투입", "상승", "하락", "중단",
     "종료", "선임", "수상", "예정", "가능", "불가", "적용", "검증", "신설", "대응",
     "피해", "사태", "우려", "논란", "전망", "변수", "상위권", "최다", "톱5", "제시",
-    "개발", "년간", "맞아", "학년", "등급", "개교", "위한", "위촉", "선도", "인증",
+    "개발", "년간", "맞아", "학년", "등급", "개교", "선도", "인증", "인증기관",
     "열다", "있다", "없다", "한다", "된다", "했다", "있는", "하는", "되는", "있습니다",
     "없습니다", "합니다", "입니다", "강화합니다", "제공합니다", "확인하실", "열람하실",
     # 한국어 동사 어간/관형형 및 일반 보도 노이즈 정제
     "잇는", "만든다", "만드", "읽는", "나선다", "함께하", "키우", "쉽고", "찾아가",
-    "더하기", "모색", "지적", "최고", "첨부", "사용", "공개", "연속", "확보",
-    "이야기", "성과", "도전", "관계부처합동", "표창", "추석", "동행", "대한민국",
-    "공동", "부담", "tv", "중부매일", "교육행정·재정·자치",
+    "더하기", "모색", "모색하", "지적", "최고", "첨부", "사용", "공개", "연속", "확보",
+    "이야기", "도전", "관계부처합동", "표창", "추석", "동행", "대한민국",
+    "공동", "부담", "tv", "중부매일", "교육행정·재정·자치", "곳으", "간다", "만들어",
+    "유초등교육", "지역사회", "미래학교", "교육박람회", "학생대표", "부산중앙도서관",
+    "경기도교육청미디어교육센터", "인천교육정책연구", "라스", "비장애", "회계컨설팅",
+    # 단독 지명(메타 지역 필터와 중복) & 주요 인물명 잡음
+    "서울", "경기", "인천", "부산", "대구", "대전", "울산", "세종", "강원",
+    "충북", "충남", "전북", "전남", "광주", "경북", "경남", "제주", "한국", "국내", "해외",
+    "수도권", "비수도권", "안민석", "도성훈", "정근식", "임태희", "조희연", "이주호",
     # 기관명 · 언론사명 (source_name 메타데이터와 중복)
     "교육부", "교육청", "시도교육청", "지원청", "교육지원청", "교육감", "행안부",
     "국회", "교육위", "교육위원회", "정부", "지자체", "기관", "단체", "본청",
@@ -255,6 +430,7 @@ EN_STOPWORDS = {
     "paper", "system", "systems", "review", "policy", "policies", "program",
     "programs", "plan", "plans", "support", "service", "services", "sector",
     "world", "international", "global", "country", "countries", "uk", "us", "usa",
+    "american", "british", "japanese", "korean", "european", "asian",
     "japan", "finland", "canada", "thai", "ontario", "estonia", "australia",
     "singapore", "korea", "million", "billion", "percent", "record", "below",
     "above", "lows", "highs", "rise", "falling", "efforts", "claims", "reaches",
@@ -262,6 +438,7 @@ EN_STOPWORDS = {
     "dismantling", "agency", "abandon", "return", "errors", "possible", "material",
     "change", "let", "drive", "hits", "hit", "expands", "cabinet", "administration",
     "council", "office", "center", "centre", "institute", "research", "limited",
+    "fund", "scores", "performance", "action", "future", "today", "first", "next",
     "adaptive", "passive", "sample", "layer", "tales", "tribute", "vessels",
     "tesla", "magnetic", "resonance", "angiography", "segmentation", "resolution",
     "supervision", "unsupervised", "weakly", "supervised", "context", "acceleration",
@@ -275,10 +452,13 @@ NUMERIC_NOISE_RE = re.compile(
     re.IGNORECASE,
 )
 REGIONAL_OFFICE_RE = re.compile(
-    r"^[가-힣]+(?:시|도|광역시|특별시|특별자치시|특별자치도)?교육(?:청|지원청|원|소식|감)$"
+    r"^[가-힣]+(?:시|도|광역시|특별시|특별자치시|특별자치도)?교육(?:청|지원청|원|소식|감|연수원|연구원)$"
 )
 KO_VERB_ENDING_RE = re.compile(
-    r"(?:합니다|입니다|습니다|됩니다|봅니다|줍니다|드립니다|바랍니다|하다|한다|했다|된다|됐다|있다|없다|않다|이다|하며|하고|하여|하는|되는|적인|으로|에서|까지|부터|하실|는다|선다|든다|함께하|찾아가)$"
+    r"(?:합니다|입니다|습니다|됩니다|봅니다|줍니다|드립니다|바랍니다|하다|한다|했다|된다|됐다|있다|없다|않다|이다|하며|하고|하여|하는|되는|적인|으로|에서|까지|부터|하실|는다|선다|든다|본다|쓰는|이끄|마쳐|덜고|넘어|함께하|찾아가|모색하|하게)$"
+)
+EVENT_SUFFIX_RE = re.compile(
+    r"(?:포럼|캠프|박람회|축제|한마당|전시회|시상식|위촉식|공모전|경진대회|발표회|놀이터|아카데미|콘서트|페스티벌|간담회|설명회|토론회|학술대회|학술회의|도서관|미디어교육센터)$"
 )
 
 
@@ -327,20 +507,27 @@ def _is_valid_general_token(token: str, is_english: bool = False) -> bool:
         return False
     if KO_VERB_ENDING_RE.search(token):
         return False
-    # 신문/일보/뉴스/미디어 등 언론사 명칭 패턴 제외
+    if EVENT_SUFFIX_RE.search(token):
+        return False
     if re.search(r"(?:일보|신문|뉴스|투데이|저널|타임즈|타임스|경제|방송|통신|미디어|매일)$", token) and token not in ("개인미디어",):
         return False
     return True
 
 
-def _sanitize_stored_keywords(raw_stored_kw: str) -> list[str]:
-    """DB에 기존 저장된 키워드 문자열에서도 최신 불용어·동사 어간 노이즈를 실시간 정제합니다."""
+def _sanitize_stored_keywords(raw_stored_kw: str, keyword_mode: str = "policy") -> list[str]:
+    """
+    DB에 저장된 키워드 문자열에서 최신 정책 온톨로지·불용어 기준으로 실시간 정제합니다.
+    - keyword_mode='policy'(기본): 온톨로지 등재 정책 용어 또는 정책 복합명사 패턴만 통과
+    - keyword_mode='broad': 정제된 일반 현안 명사까지 허용
+    """
     if not raw_stored_kw:
         return []
     if any(bad in raw_stored_kw for bad in ("게시물입니다", "강화합니다", "직장어린이집")):
         return []
     cleaned: list[str] = []
     seen: set[str] = set()
+    strict_policy = (keyword_mode or "policy").lower() != "broad"
+
     for part in raw_stored_kw.split(","):
         kw = part.strip().lstrip("#")
         if not kw or kw == "교육정책":
@@ -352,10 +539,15 @@ def _sanitize_stored_keywords(raw_stored_kw: str) -> list[str]:
             if mapped:
                 canonical = mapped
             else:
-                is_en = bool(re.fullmatch(r"[A-Za-z0-9\s\-&]+", kw))
-                if not _is_valid_general_token(kw, is_english=is_en):
-                    continue
-                canonical = kw
+                if strict_policy:
+                    if classify_policy_compound_facet(kw) is None:
+                        continue
+                    canonical = kw
+                else:
+                    is_en = bool(re.fullmatch(r"[A-Za-z0-9\s\-&]+", kw))
+                    if not _is_valid_general_token(kw, is_english=is_en):
+                        continue
+                    canonical = kw
         if canonical not in seen:
             seen.add(canonical)
             cleaned.append(canonical)
@@ -381,56 +573,106 @@ def extract_policy_keywords(
     category: str = "",
     lang: str = "ko",
     max_keywords: int = 6,
+    attachment_text: str = "",
+    keyword_mode: str = "policy",
+    allow_category_fallback: bool = True,
 ) -> list[str]:
     """
-    단일 교육정책 문서(제목 + 본문)에서 핵심 키워드를 추출합니다.
+    단일 교육정책 문서(제목 + 웹 본문 + 첨부 공문서 본문)에서 정책 중심 핵심 키워드를 추출합니다.
     1) 보일러플레이트·언론사 꼬리표 정제
-    2) 교육정책 복합명사 도메인 사전 우선 매칭 (제목 3.4x, 본문 1.3x)
-    3) 일반 한국어/영문 핵심 명사 보조 추출 (조사 제거 + 불용어/서술어 필터 + 동의어 통합)
+    2) 5대 패싯 정책 온톨로지 단일 패스 고속 매칭 (제목 3.5x, 본문 1.4x, 첨부 공문서 1.2x)
+    3) 2계층 정책 복합명사 패턴 마이너 (법령·교부금·특구·전형·기본계획 등 사전 미등재 정책명 포착)
+    4) keyword_mode='broad'인 경우에만 엄격 필터링된 일반 명사 보조 추출
     """
     clean_title = clean_policy_text(title or "")
-    clean_body = clean_policy_text((content or "")[:900])
+    clean_body = clean_policy_text((content or "")[:3000])
+    clean_att = clean_policy_text((attachment_text or "")[:3000])
     if clean_title and clean_body.startswith(clean_title):
         clean_body = clean_body[len(clean_title):].strip()
 
     scores: dict[str, float] = defaultdict(float)
     matched_canonicals: set[str] = set()
 
-    # 1. 도메인 복합 용어 사전 매칭
-    for canonical, pat in _COMPILED_LEXICON:
-        in_title = bool(pat.search(clean_title))
-        in_body = bool(clean_body and pat.search(clean_body))
-        if in_title or in_body:
-            weight = (3.4 if in_title else 0.0) + (1.3 if in_body else 0.0)
-            if weight > scores[canonical]:
-                scores[canonical] = weight
-            matched_canonicals.add(canonical)
+    # 1계층: 단일 패스 교육정책 패싯 온톨로지 매칭
+    def _scan_ontology(text_val: str) -> set[str]:
+        found: set[str] = set()
+        if not text_val:
+            return found
+        if _KO_MASTER_RE is not None:
+            for m in _KO_MASTER_RE.finditer(text_val):
+                c = _VARIANT_TO_CANONICAL.get(m.group(0).lower())
+                if c:
+                    found.add(c)
+        if _EN_MASTER_RE is not None:
+            for m in _EN_MASTER_RE.finditer(text_val):
+                c = _VARIANT_TO_CANONICAL.get(m.group(0).lower())
+                if c:
+                    found.add(c)
+        return found
 
-    # 2. 일반 명사 토큰 보조 추출
+    title_hits = _scan_ontology(clean_title)
+    body_hits = _scan_ontology(clean_body)
+    att_hits = _scan_ontology(clean_att)
+    for canonical in title_hits | body_hits | att_hits:
+        weight = (
+            (3.5 if canonical in title_hits else 0.0)
+            + (1.4 if canonical in body_hits else 0.0)
+            + (1.2 if canonical in att_hits else 0.0)
+        )
+        scores[canonical] = max(scores[canonical], weight)
+        matched_canonicals.add(canonical)
+
+    # 구체 정책 용어 우선 (예: 'AI 디지털교과서' 매칭 시 가점)
+    if "AI 디지털교과서" in matched_canonicals:
+        scores["AI 디지털교과서"] += 0.4
+
+    strict_policy = (keyword_mode or "policy").lower() != "broad"
     is_en_doc = (lang or "ko").lower() != "ko" and not re.search(r"[가-힣]", clean_title)
 
+    # 2계층: 정책 복합명사 패턴 마이너 (policy/broad 공통) + 일반 명사 보조 추출 (broad 전용)
     if not is_en_doc:
-        for src_text, base_w in ((clean_title, 2.0), (clean_body, 0.55)):
+        field_specs = ((clean_title, 2.2), (clean_body, 0.7), (clean_att, 0.6))
+        for src_text, base_w in field_specs:
             if not src_text:
                 continue
-            raw_tokens = re.findall(r"[가-힣]{2,14}|[A-Z]{2,6}[0-9]*", src_text)
+            raw_tokens = re.findall(r"[가-힣·]{2,16}|[A-Z]{2,6}[0-9]*", src_text)
             seen_in_field: set[str] = set()
             for raw in raw_tokens:
-                if raw.isupper() and raw.isascii():
-                    tok = raw
-                    if tok.lower() in EN_STOPWORDS or tok.lower() in KO_STOPWORDS:
+                tok_raw = raw.strip("·")
+                if not tok_raw:
+                    continue
+                if tok_raw.isupper() and tok_raw.isascii():
+                    mapped = _VARIANT_TO_CANONICAL.get(tok_raw.lower())
+                    if mapped:
+                        if mapped not in matched_canonicals:
+                            scores[mapped] += base_w
+                            matched_canonicals.add(mapped)
                         continue
+                    if strict_policy or tok_raw.lower() in EN_STOPWORDS or tok_raw.lower() in KO_STOPWORDS:
+                        continue
+                    tok = tok_raw
                 else:
-                    tok = _strip_korean_particle(raw)
-                    if not _is_valid_general_token(tok, is_english=False):
+                    tok = _strip_korean_particle(tok_raw)
+                    mapped = _VARIANT_TO_CANONICAL.get(tok.lower())
+                    if mapped:
+                        if mapped not in matched_canonicals:
+                            scores[mapped] += base_w
+                            matched_canonicals.add(mapped)
                         continue
 
-                # 도메인 사전의 동의어 변형이면 대표어로 정규화
-                mapped = _VARIANT_TO_CANONICAL.get(tok.lower())
-                if mapped:
-                    if mapped in matched_canonicals:
+                    compound_facet = classify_policy_compound_facet(tok)
+                    if compound_facet is not None:
+                        if any(tok != c and tok in c for c in matched_canonicals):
+                            continue
+                        if tok not in seen_in_field:
+                            scores[tok] += base_w * 1.15
+                            seen_in_field.add(tok)
                         continue
-                    tok = mapped
+
+                    if strict_policy:
+                        continue
+                    if not _is_valid_general_token(tok, is_english=False):
+                        continue
 
                 if any(tok != c and tok in c for c in matched_canonicals):
                     continue
@@ -439,8 +681,8 @@ def extract_policy_keywords(
                     seen_in_field.add(tok)
                 elif base_w < 1.0:
                     scores[tok] += 0.2
-    else:
-        for src_text, base_w in ((clean_title, 1.8), (clean_body, 0.4)):
+    elif not strict_policy:
+        for src_text, base_w in ((clean_title, 1.8), (clean_body, 0.45), (clean_att, 0.35)):
             if not src_text:
                 continue
             raw_tokens = re.findall(r"[A-Za-z][A-Za-z\-]{2,18}", src_text)
@@ -464,18 +706,35 @@ def extract_policy_keywords(
 
     ranked = sorted(
         scores.items(),
-        key=lambda kv: (-round(kv[1], 3), 0 if kv[0] in DOMAIN_LEXICON else 1, kv[0]),
+        key=lambda kv: (
+            -round(kv[1], 3),
+            0 if kv[0] in DOMAIN_LEXICON else (1 if classify_policy_compound_facet(kv[0]) else 2),
+            kv[0],
+        ),
     )
     selected = [kw for kw, _ in ranked[:max_keywords]]
 
-    if not selected and category and category not in ("전체", "미분류"):
+    if not selected and allow_category_fallback and category and category not in ("전체", "미분류"):
         selected = [category]
 
     return selected
 
 
+def export_taxonomy_payload() -> dict[str, Any]:
+    """정적 배포(GitHub Pages)의 staticApi.js가 백엔드와 동일한 정책 사전을 공유하도록 JSON 구조를 반환합니다."""
+    return {
+        "facets": POLICY_FACETS,
+        "facet_labels": FACET_LABEL_MAP,
+        "keyword_facets": KEYWORD_FACET_MAP,
+        "variant_to_canonical": _VARIANT_TO_CANONICAL,
+        "cross_lingual_equivalents": CROSS_LINGUAL_EQUIVALENTS,
+        "ko_stopwords": sorted(KO_STOPWORDS),
+        "en_stopwords": sorted(EN_STOPWORDS),
+    }
+
+
 # =============================================================================
-# 4. 결정론적 커뮤니티(의제 클러스터) 탐지 — 가중 레이블 전파 + 연결 성분 보정
+# 5. 결정론적 커뮤니티(의제 클러스터) 탐지 — 가중 레이블 전파 + 연결 성분 보정
 # =============================================================================
 def _detect_communities(
     node_ids: list[str],
@@ -512,7 +771,6 @@ def _detect_communities(
             vote: dict[str, float] = defaultdict(float)
             vote[labels[n]] += 0.55
             for nb, w in adj[n]:
-                # 허브 노드의 과도한 단일 군집 흡수를 방지하기 위한 차수 감쇠 가중치
                 damp = 1.0 / (1.0 + math.log1p(deg_weight.get(nb, 1.0)) * 0.35)
                 vote[labels[nb]] += w * damp
             best_label = min(
@@ -537,7 +795,6 @@ def _detect_communities(
     cluster_map: dict[str, int] = {}
     cat_to_cluster: dict[str, Counter[int]] = defaultdict(Counter)
 
-    # 연결된 핵심 군집에 최대 (max_clusters - 1) 또는 max_clusters ID 배정
     connected_cap = max(1, max_clusters - (1 if isolated else 0))
     for idx, members in enumerate(sorted_groups[:connected_cap]):
         cid = idx
@@ -547,7 +804,6 @@ def _detect_communities(
 
     fallback_cid = min(len(sorted_groups), max_clusters - 1) if sorted_groups else 0
 
-    # 소규모 잔여 연결 성분은 가장 관련 높은 정책 분야 군집으로 자연스럽게 병합
     for members in sorted_groups[connected_cap:]:
         dom_cat = Counter(node_categories.get(m, "초중등교육") for m in members).most_common(1)[0][0]
         if dom_cat == "글로벌 교육동향":
@@ -560,7 +816,6 @@ def _detect_communities(
             cluster_map[m] = target_cid
             cat_to_cluster[node_categories.get(m, "초중등교육")][target_cid] += node_counts.get(m, 1)
 
-    # 고립 노드: 동일 분야의 기존 군집이 있으면 합류, 글로벌 등 독립 분야면 마지막 군집 배정
     for iso in isolated:
         cat = node_categories.get(iso, "초중등교육")
         if cat == "글로벌 교육동향":
@@ -574,7 +829,7 @@ def _detect_communities(
 
 
 # =============================================================================
-# 5. 전체 코퍼스 키워드 워드클라우드 · 연결망 · 인사이트 종합 분석
+# 6. 전체 코퍼스 정책 키워드 워드클라우드 · 연결망 · 인사이트 종합 분석
 # =============================================================================
 def _doc_attr(doc: Any, key: str, default: Any = None) -> Any:
     if isinstance(doc, dict):
@@ -592,21 +847,40 @@ def _to_iso_date(dt: Any) -> str:
     return ""
 
 
+def _doc_policy_importance_weight(doc_type: str, impact_level: str) -> float:
+    """행사·홍보성 보도자료(LOW)보다 입법·국책연구·주요 정책(HIGH) 키워드의 가중치를 높입니다."""
+    w = 1.0
+    if impact_level == "HIGH":
+        w *= 1.35
+    elif impact_level == "LOW":
+        w *= 0.55
+    if doc_type in ("legislation", "research"):
+        w *= 1.25
+    elif doc_type == "academic":
+        w *= 1.1
+    return w
+
+
 def analyze_keyword_landscape(
     documents: Iterable[Any],
     top_n: int = 45,
     min_edge: int = 2,
     max_edges: int | None = None,
     include_docs: bool = False,
+    keyword_mode: str = "policy",
+    facet: str | None = None,
 ) -> dict[str, Any]:
     """
     주어진 정책 문서 집합으로부터:
-    1) 정책별 정제 키워드 추출 & TF-IDF 가중치 워드클라우드 데이터
-    2) 키워드 동시출현 연결망 (노드, 엣지, 중심성, 브리지 점수, 시간 메타, 자동 탐지 의제 클러스터)
+    1) 정책 중심 키워드 추출(제목+웹본문+첨부공문서) & 5대 패싯 분류 & 정책 가중 TF-IDF 워드클라우드
+    2) 키워드 동시출현 연결망 (노드, 엣지 + PMI, 중심성, 브리지 점수, 시간 메타, 의제 클러스터)
     3) 선택적 정책 문서 하이브리드 노드/엣지 (Obsidian 노트+태그 모드)
-    4) 사실 기반 정책 인사이트 요약 (핵심 시그널, 분야/유형/지역/시계열 분포, 중점과제)
+    4) 사실 기반 정책 인사이트 요약 (핵심 시그널, 패싯/분야/유형/지역/시계열 분포, 급상승 의제)
     을 생성합니다.
     """
+    mode = "broad" if (keyword_mode or "policy").lower() == "broad" else "policy"
+    active_facet = facet if (facet and facet in FACET_LABEL_MAP) else "all"
+
     docs = list(documents)
     total_docs = len(docs)
 
@@ -617,6 +891,10 @@ def analyze_keyword_landscape(
             "global_count": 0,
             "high_impact_count": 0,
             "unique_keyword_count": 0,
+            "keyword_mode": mode,
+            "active_facet": active_facet,
+            "facets": POLICY_FACETS,
+            "facet_distribution": [],
             "headline": "조건에 맞는 정책 자료가 없습니다.",
             "signals": [],
             "wordcloud": [],
@@ -638,7 +916,6 @@ def analyze_keyword_landscape(
             "generated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         }
 
-    # 최신 문서 기준일(단, 미래 시행일 오파싱 문서는 제외하고 현재 시각 이하로 클램프) 기준으로 Burst(급상승) 윈도우 계산
     now_naive = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
     max_valid_dt = now_naive + datetime.timedelta(days=1)
     doc_dts: list[datetime.datetime] = []
@@ -668,6 +945,7 @@ def analyze_keyword_landscape(
     doc_brief_map: dict[int, dict[str, Any]] = {}
 
     kw_doc_ids: dict[str, list[int]] = defaultdict(list)
+    kw_policy_weight_sum: dict[str, float] = defaultdict(float)
     kw_dates: dict[str, list[str]] = defaultdict(list)
     kw_recent_count: Counter[str] = Counter()
     kw_recent_7d: Counter[str] = Counter()
@@ -690,6 +968,7 @@ def analyze_keyword_landscape(
         title = _doc_attr(doc, "translated_title") or _doc_attr(doc, "title") or ""
         raw_title = _doc_attr(doc, "title") or ""
         content = _doc_attr(doc, "content") or ""
+        attachment_text = _doc_attr(doc, "attachment_text") or ""
         category = _doc_attr(doc, "category") or "초중등교육"
         doc_type = _doc_attr(doc, "doc_type") or "press"
         region = _doc_attr(doc, "region") or "전국/중앙"
@@ -713,7 +992,7 @@ def analyze_keyword_landscape(
             except ValueError:
                 pub_naive = None
         pub_date = _to_iso_date(pub_naive) if pub_naive is not None else ""
-        url = _doc_attr(doc, "url") or ""
+        url = _doc_attr(doc, "canonical_url") or _doc_attr(doc, "url") or ""
 
         if lang == "ko":
             korean_count += 1
@@ -744,11 +1023,29 @@ def analyze_keyword_landscape(
             high_impact_docs.append(brief)
 
         raw_stored_kw = _doc_attr(doc, "keywords") or ""
-        kws = _sanitize_stored_keywords(raw_stored_kw)
-        if not kws:
-            kws = extract_policy_keywords(raw_title, content, category=category, lang=lang, max_keywords=6)
+        stored_clean = _sanitize_stored_keywords(raw_stored_kw, keyword_mode=mode)
+        # 본문/첨부 기반 최신 정책 추출로 보강 (구버전 잡음 키워드 대체 및 첨부 공문서 반영)
+        extracted_live = extract_policy_keywords(
+            raw_title,
+            content=content,
+            category=category,
+            lang=lang,
+            max_keywords=6,
+            attachment_text=attachment_text,
+            keyword_mode=mode,
+            allow_category_fallback=False,
+        )
+        # 명시적 저장 정책 키워드 + 라이브 추출 정책 키워드 통합 (카테고리 메타 라벨 제외)
+        merged_kws: list[str] = []
+        for k in stored_clean + extracted_live:
+            if k not in merged_kws and k not in _CATEGORY_FALLBACK_LABELS:
+                merged_kws.append(k)
+            if len(merged_kws) >= 6:
+                break
+        kws = merged_kws
         doc_keywords_map[doc_id] = kws
 
+        doc_imp_w = _doc_policy_importance_weight(doc_type, impact)
         is_recent = pub_naive is not None and pub_naive >= recent_14d_cutoff
         is_recent_7d = pub_naive is not None and pub_naive >= recent_7d_cutoff
         is_baseline_28d = pub_naive is not None and baseline_35d_cutoff <= pub_naive < recent_7d_cutoff
@@ -756,10 +1053,11 @@ def analyze_keyword_landscape(
         if pub_naive is not None:
             age_days = max(0, (anchor_dt - pub_naive).days)
             if age_days < 28:
-                day_bucket = 6 - min(6, age_days // 4)  # 7-point 4-day bucket sparkline (0=oldest .. 6=newest)
+                day_bucket = 6 - min(6, age_days // 4)
 
         for kw in kws:
             kw_doc_ids[kw].append(doc_id)
+            kw_policy_weight_sum[kw] += doc_imp_w
             kw_category_counts[kw][category] += 1
             if pub_date:
                 kw_dates[kw].append(pub_date)
@@ -777,27 +1075,55 @@ def analyze_keyword_landscape(
             if pub_date:
                 pair_dates[(u, v)].append(pub_date)
 
-    # 상위 top_n 키워드 선정 (문서 빈도 + TF-IDF)
+    # 패싯별 분포 사전 집계 (필터 적용 전 전체 키워드 기준)
+    facet_kw_counts: Counter[str] = Counter()
+    facet_doc_sets: dict[str, set[int]] = defaultdict(set)
+    for kw, dids in kw_doc_ids.items():
+        f_id = get_keyword_facet(kw)
+        facet_kw_counts[f_id] += 1
+        facet_doc_sets[f_id].update(dids)
+
+    facet_distribution = [
+        {
+            "id": f["id"],
+            "label": f["label"],
+            "desc": f["desc"],
+            "keyword_count": facet_kw_counts.get(f["id"], 0),
+            "doc_count": len(facet_doc_sets.get(f["id"], set())),
+            "count": len(facet_doc_sets.get(f["id"], set())),
+        }
+        for f in POLICY_FACETS
+    ]
+
+    # 상위 top_n 키워드 선정 (정책 중요도 가중 문서 빈도 + TF-IDF + 온톨로지 부스트)
     scored_keywords = []
     for kw, dids in kw_doc_ids.items():
+        f_id = get_keyword_facet(kw)
+        if active_facet != "all" and f_id != active_facet:
+            continue
         df = len(dids)
+        # broad 모드에서 단 1회만 등장한 일반어는 노이즈 방지를 위해 총 문서 30건 이상일 때 하향/필터
+        is_policy = kw in DOMAIN_LEXICON or classify_policy_compound_facet(kw) is not None
+        if mode == "broad" and not is_policy and total_docs >= 30 and df < 2:
+            continue
         idf = math.log((total_docs + 1.0) / (df + 1.0)) + 1.0
-        domain_boost = 1.2 if kw in DOMAIN_LEXICON else 1.0
-        tfidf = round(df * idf * domain_boost, 2)
-        scored_keywords.append((kw, df, tfidf))
+        domain_boost = 1.3 if kw in DOMAIN_LEXICON else (1.15 if is_policy else 0.78)
+        policy_w = round(kw_policy_weight_sum.get(kw, float(df)), 2)
+        tfidf = round(policy_w * idf * domain_boost, 2)
+        scored_keywords.append((kw, df, tfidf, policy_w, f_id, is_policy))
 
-    scored_keywords.sort(key=lambda x: (-x[1], -x[2], x[0]))
+    scored_keywords.sort(key=lambda x: (-x[1], -x[2], 0 if x[5] else 1, x[0]))
     effective_top_n = max(8, min(top_n, 200))
     effective_max_edges = max_edges if max_edges is not None else min(380, max(120, effective_top_n * 3))
     top_entries = scored_keywords[:effective_top_n]
-    top_set = {kw for kw, _, _ in top_entries}
-    node_counts = {kw: df for kw, df, _ in top_entries}
+    top_set = {kw for kw, _, _, _, _, _ in top_entries}
+    node_counts = {kw: df for kw, df, _, _, _, _ in top_entries}
     node_dom_cats = {
         kw: (kw_category_counts[kw].most_common(1)[0][0] if kw_category_counts[kw] else "초중등교육")
-        for kw, _, _ in top_entries
+        for kw, _, _, _, _, _ in top_entries
     }
 
-    # 동시출현 엣지 필터링
+    # 동시출현 엣지 필터링 + PMI(점별 상호정보량) 결합 강도 계산
     effective_min_edge = min_edge
     if total_docs < 20 and effective_min_edge > 1:
         effective_min_edge = 1
@@ -810,8 +1136,13 @@ def analyze_keyword_landscape(
             w = len(dids)
             if w < threshold:
                 continue
-            union_size = node_counts[u] + node_counts[v] - w
+            cu = node_counts[u]
+            cv = node_counts[v]
+            union_size = cu + cv - w
             jaccard = round(w / union_size, 3) if union_size > 0 else 0.0
+            # PMI: log2(P(u,v) / (P(u)P(v))) — 범용 허브 편향을 보정하는 정책 결합 특이도
+            expected = (cu * cv) / max(1.0, float(total_docs))
+            pmi = round(max(0.0, math.log2((w + 0.25) / (expected + 0.25))), 2)
             p_dates = pair_dates.get((u, v), [])
             result.append({
                 "id": f"{u}__{v}",
@@ -819,6 +1150,7 @@ def analyze_keyword_landscape(
                 "target": v,
                 "weight": w,
                 "strength": jaccard,
+                "pmi": pmi,
                 "first_seen": min(p_dates) if p_dates else "",
                 "last_seen": max(p_dates) if p_dates else "",
                 "doc_ids": dids[:25],
@@ -831,10 +1163,10 @@ def analyze_keyword_landscape(
         effective_min_edge = 1
         raw_edges = _build_edges(1)
 
-    raw_edges.sort(key=lambda e: (-e["weight"], -e["strength"], e["source"], e["target"]))
+    raw_edges.sort(key=lambda e: (-e["weight"], -e["strength"], -e["pmi"], e["source"], e["target"]))
     edges = raw_edges[:effective_max_edges]
 
-    # 한·영 교차 언어 온톨로지 브리지 엣지 자동 보강 (국내-해외 고립 해소)
+    # 한·영 교차 언어 온톨로지 브리지 엣지 자동 보강
     existing_edge_keys = {(e["source"], e["target"]) for e in edges} | {(e["target"], e["source"]) for e in edges}
     for en_term, ko_term in CROSS_LINGUAL_EQUIVALENTS.items():
         if en_term in top_set and ko_term in top_set and (en_term, ko_term) not in existing_edge_keys:
@@ -845,6 +1177,7 @@ def analyze_keyword_landscape(
                 "target": ko_term,
                 "weight": max(1, min(node_counts[en_term], node_counts[ko_term])),
                 "strength": 0.65,
+                "pmi": 2.5,
                 "first_seen": min((kw_dates.get(en_term, []) + kw_dates.get(ko_term, [])) or [""]),
                 "last_seen": max((kw_dates.get(en_term, []) + kw_dates.get(ko_term, [])) or [""]),
                 "doc_ids": combined_dids,
@@ -870,13 +1203,13 @@ def analyze_keyword_landscape(
     max_wdeg = max(weighted_deg.values()) if weighted_deg else 1.0
     max_df = max(node_counts.values()) if node_counts else 1
 
-    node_id_list = [kw for kw, _, _ in top_entries]
+    node_id_list = [kw for kw, _, _, _, _, _ in top_entries]
     cluster_map = _detect_communities(node_id_list, edges, node_counts, node_dom_cats, max_clusters=6)
 
     nodes: list[dict[str, Any]] = []
     wordcloud: list[dict[str, Any]] = []
 
-    for kw, df, tfidf in top_entries:
+    for kw, df, tfidf, policy_w, f_id, is_policy in top_entries:
         dids = kw_doc_ids[kw]
         dom_cat = node_dom_cats[kw]
         centrality = round((weighted_deg.get(kw, 0.0) / max_wdeg) * 100, 1) if max_wdeg > 0 else 0.0
@@ -915,6 +1248,10 @@ def analyze_keyword_landscape(
             "share": round((df / total_docs) * 100, 1),
             "weight": rel_weight,
             "tfidf": tfidf,
+            "policy_weight": policy_w,
+            "facet": f_id,
+            "facet_label": FACET_LABEL_MAP.get(f_id, "일반 현안"),
+            "is_policy_term": is_policy,
             "degree": degree_counter.get(kw, 0),
             "centrality": centrality,
             "cluster": cid,
@@ -942,6 +1279,10 @@ def analyze_keyword_landscape(
             "share": node_obj["share"],
             "weight": rel_weight,
             "tfidf": tfidf,
+            "policy_weight": policy_w,
+            "facet": f_id,
+            "facet_label": node_obj["facet_label"],
+            "is_policy_term": is_policy,
             "centrality": centrality,
             "cluster": cid,
             "category": dom_cat,
@@ -953,7 +1294,7 @@ def analyze_keyword_landscape(
             "top_docs": top_docs,
         })
 
-    # 클러스터 요약 (규모 순으로 ID 재정렬: 0, 1, 2, ...)
+    # 클러스터 요약 (규모 순 ID 재정렬)
     cluster_buckets: dict[int, list[dict[str, Any]]] = defaultdict(list)
     for n in nodes:
         cluster_buckets[n["cluster"]].append(n)
@@ -993,7 +1334,7 @@ def analyze_keyword_landscape(
     for w in wordcloud:
         w["cluster"] = remap.get(w["cluster"], 0)
 
-    # 타 클러스터 간 의제를 잇는 교량(Bridge) 점수 산정
+    # 타 클러스터 간 교량(Bridge) 점수 산정
     node_cluster_by_id = {n["id"]: n["cluster"] for n in nodes}
     cross_w: dict[str, float] = defaultdict(float)
     total_w: dict[str, float] = defaultdict(float)
@@ -1011,7 +1352,7 @@ def analyze_keyword_landscape(
         n["bridge_score"] = round(ratio * 100, 1)
         n["is_bridge"] = n["degree"] >= 2 and ratio >= 0.35
 
-    # 선택적 정책 문서 하이브리드 노드/엣지 (Obsidian 노트+태그 모드)
+    # 선택적 정책 문서 하이브리드 노드/엣지
     doc_nodes: list[dict[str, Any]] = []
     doc_edges: list[dict[str, Any]] = []
     if include_docs and top_set:
@@ -1082,26 +1423,31 @@ def analyze_keyword_landscape(
     timeline = [{"date": d, "count": c} for d, c in sorted_dates]
 
     # =========================================================================
-    # 6. 사실 기반 정책 인사이트 브리핑 자동 합성
+    # 7. 사실 기반 정책 인사이트 브리핑 자동 합성
     # =========================================================================
     top_kw = nodes[0] if nodes else None
     top_hubs = sorted(nodes, key=lambda x: (-x["centrality"], -x["degree"], -x["count"]))[:5]
     top_hub = top_hubs[0] if top_hubs else None
     top_cat = category_distribution[0] if category_distribution else None
-    top_edge = edges[0] if edges else None
+    non_bridge_edges = [e for e in edges if e.get("edge_type") != "cross_lingual"]
+    top_edge = (
+        max(non_bridge_edges, key=lambda e: (e["weight"] * (1.0 + e.get("pmi", 0.0) * 0.2), e["strength"]))
+        if non_bridge_edges
+        else (edges[0] if edges else None)
+    )
     top_cluster = clusters[0] if clusters else None
 
     if top_kw and top_cat:
         if top_hub and top_hub["label"] != top_kw["label"] and top_hub["degree"] > 0:
             headline = (
                 f"총 {total_docs}건 중 '{top_cat['name']}'({top_cat['share']}%) 분야가 가장 많고, "
-                f"'{top_kw['label']}'({top_kw['count']}건)과 '{top_hub['label']}' 관련 자료가 두드러집니다."
+                f"정책 핵심어 '{top_kw['label']}'({top_kw['count']}건)과 '{top_hub['label']}' 의제가 두드러집니다."
             )
         else:
             p = _korean_subject_particle(top_kw["label"])
             headline = (
                 f"총 {total_docs}건 중 '{top_cat['name']}'({top_cat['share']}%) 분야가 가장 많고, "
-                f"'{top_kw['label']}'({top_kw['count']}건){p} 가장 자주 다뤄졌습니다."
+                f"정책 핵심어 '{top_kw['label']}'({top_kw['count']}건){p} 가장 활발히 다뤄졌습니다."
             )
     else:
         headline = f"총 {total_docs}건의 교육정책 자료를 정리했습니다."
@@ -1114,11 +1460,11 @@ def analyze_keyword_landscape(
         signals.append({
             "id": "sig_top_keyword",
             "type": "trend",
-            "badge": "최다 핵심어",
+            "badge": f"최다 {top_kw['facet_label']}",
             "title": f"'{top_kw['label']}' 의제 집중 ({top_kw['count']}건 · {top_kw['share']}%)",
             "summary": (
                 f"수집 정책 중 '{top_kw['label']}'{p} 가장 빈번히 포착되었으며, "
-                + (f"[{rel_str}] 키워드와 밀접하게 연계되어 논의됩니다." if rel_str else f"'{top_kw['category']}' 분야에서 집중적으로 등장합니다.")
+                + (f"[{rel_str}] 정책어와 밀접하게 연계되어 논의됩니다." if rel_str else f"'{top_kw['category']}' 분야에서 집중적으로 등장합니다.")
             ),
             "metric": f"{top_kw['count']}건",
             "related_keywords": [top_kw["label"]] + [r["keyword"] for r in top_kw["related"][:3]],
@@ -1129,11 +1475,11 @@ def analyze_keyword_landscape(
         signals.append({
             "id": "sig_strongest_pair",
             "type": "hub",
-            "badge": "최강 연결축",
+            "badge": "최강 정책 연결축",
             "title": f"'{top_edge['source']} ↔ {top_edge['target']}' 동시출현",
             "summary": (
-                f"두 키워드가 {top_edge['weight']}건의 정책에서 함께 등장(결합도 {int(top_edge['strength'] * 100)}%)하며 "
-                f"연결망 내 가장 강한 의제 결합을 형성했습니다."
+                f"두 정책 의제가 {top_edge['weight']}건의 문서에서 함께 등장(결합도 {int(top_edge['strength'] * 100)}%, PMI {top_edge.get('pmi', 0):.1f})하며 "
+                f"연결망 내 핵심 정책 연계축을 형성했습니다."
             ),
             "metric": f"동시 {top_edge['weight']}건",
             "related_keywords": [top_edge["source"], top_edge["target"]],
@@ -1147,7 +1493,7 @@ def analyze_keyword_landscape(
             "badge": "주도 의제 군집",
             "title": f"군집 1: {top_cluster['name']}",
             "summary": (
-                f"동시출현 연결망에서 {top_cluster['keyword_count']}개 키워드가 하나의 정책 의제군으로 군집화되었으며 "
+                f"동시출현 연결망에서 {top_cluster['keyword_count']}개 정책 키워드가 하나의 의제군으로 군집화되었으며 "
                 f"총 {top_cluster['doc_count']}건의 관련 정책이 연결됩니다."
             ),
             "metric": f"{top_cluster['doc_count']}건",
@@ -1185,6 +1531,8 @@ def analyze_keyword_landscape(
         {
             "keyword": n["label"],
             "category": n["category"],
+            "facet": n["facet"],
+            "facet_label": n["facet_label"],
             "count": n["count"],
             "recent_7d": n["recent_7d"],
             "baseline_weekly": n["baseline_weekly"],
@@ -1206,6 +1554,10 @@ def analyze_keyword_landscape(
         "global_count": global_count,
         "high_impact_count": len(high_impact_docs),
         "unique_keyword_count": len(kw_doc_ids),
+        "keyword_mode": mode,
+        "active_facet": active_facet,
+        "facets": POLICY_FACETS,
+        "facet_distribution": facet_distribution,
         "headline": headline,
         "signals": signals,
         "burst_keywords": burst_keywords,

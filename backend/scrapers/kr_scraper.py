@@ -7,10 +7,13 @@ from bs4 import BeautifulSoup
 from scrapers.base_scraper import BaseScraper
 from scrapers.kr_official_regional_scraper import KrOfficialRegionalScraper
 
+from parsers.attachment_parser import extract_article_body_from_html
+from parsers.article_fetcher import extract_attachment_links_from_html
+
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 HEADERS = {
-    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36',
     'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
     'Accept-Language': 'ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7'
 }
@@ -18,7 +21,7 @@ HEADERS = {
 class KrMinistryOfficialScraper(BaseScraper):
     """
     대한민국 교육부(moe.go.kr) 공식 보도자료 게시판 실시간 수집기.
-    제목, 등록일, 담당부서, 상세 페이지 URL, 원문 첨부파일(.hwpx/.pdf) 링크까지 정확하게 추출합니다.
+    제목, 등록일, 담당부서, 상세 페이지 전문 본문, 원문 첨부파일(.hwpx/.pdf/.hwp) 링크까지 정확하게 추출합니다.
     """
     def __init__(self, mock_mode: bool = False):
         super().__init__(
@@ -37,6 +40,7 @@ class KrMinistryOfficialScraper(BaseScraper):
             if res.status_code != 200:
                 return self.fail(f"목록 응답 상태 {res.status_code}")
 
+            list_cookies = getattr(res, "cookies", None)
             soup = BeautifulSoup(res.text, 'html.parser')
             rows = soup.select('table tbody tr')
 
@@ -73,10 +77,18 @@ class KrMinistryOfficialScraper(BaseScraper):
                 attachment_url = None
                 attachment_name = None
                 content = f"교육부 공식 보도자료: {title}\n교육부 공식 웹사이트에서 전체 보도자료 원문 및 첨부 공문서를 열람하실 수 있습니다."
+                content_source = "fallback_stub"
 
                 try:
                     if seq_match:
-                        r_detail = requests.get(detail_url, headers=HEADERS, verify=False, timeout=6)
+                        det_headers = {**HEADERS, "Referer": self.base_url}
+                        r_detail = requests.get(
+                            detail_url,
+                            headers=det_headers,
+                            cookies=list_cookies,
+                            verify=False,
+                            timeout=8,
+                        )
                         if r_detail.status_code == 200:
                             s_detail = BeautifulSoup(r_detail.text, 'html.parser')
                             
@@ -87,21 +99,23 @@ class KrMinistryOfficialScraper(BaseScraper):
                                         department = next_td.get_text(strip=True)
                                         break
 
-                            file_link = s_detail.select_one('a[href*="fileDown"], a[onclick*="down"]')
-                            if file_link:
-                                href = file_link.get('href', '')
-                                if href.startswith('/'):
-                                    attachment_url = f"https://www.moe.go.kr{href}"
-                                else:
-                                    attachment_url = href
-                                attachment_name = file_link.get_text(strip=True)
-                            
-                            subcnt = s_detail.select_one('.subCnt, .view_cont')
-                            if subcnt:
-                                body_text = subcnt.get_text(separator="\n", strip=True)
-                                lines = [line.strip() for line in body_text.split('\n') if len(line.strip()) > 20]
-                                if lines:
-                                    content = "\n\n".join(lines[:6])
+                            attachment_url, attachment_name = extract_attachment_links_from_html(
+                                r_detail.text, detail_url
+                            )
+                            if not attachment_url:
+                                file_link = s_detail.select_one('a[href*="fileDown"], a[onclick*="down"]')
+                                if file_link:
+                                    href = (file_link.get('href') or '').strip()
+                                    if href and not href.lower().startswith('javascript'):
+                                        attachment_url = f"https://www.moe.go.kr{href}" if href.startswith('/') else href
+                                        attachment_name = file_link.get_text(strip=True) or None
+
+                            extracted_body = extract_article_body_from_html(
+                                r_detail.text, title=title, max_chars=8000
+                            )
+                            if len(extracted_body) >= 40:
+                                content = extracted_body
+                                content_source = "html_body"
                 except Exception as de:
                     print(f"[KrMinistryOfficialScraper] Detail fetch error for {title}: {de}")
 
@@ -109,6 +123,8 @@ class KrMinistryOfficialScraper(BaseScraper):
                     "title": title,
                     "content": content,
                     "url": detail_url,
+                    "canonical_url": detail_url,
+                    "content_source": content_source,
                     "published_at": published_at,
                     "lang": "ko",
                     "region": "전국/중앙",

@@ -41,7 +41,7 @@ from database import (  # noqa: E402
 )
 
 MCP_PROTOCOL_VERSION = "2024-11-05"
-SERVER_INFO = {"name": "k-epass-policy-intelligence", "version": "3.0.0"}
+SERVER_INFO = {"name": "k-epass-policy-intelligence", "version": "3.5.0"}
 
 MCP_TOOLS: list[dict[str, Any]] = [
     {
@@ -60,7 +60,7 @@ MCP_TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "get_policy_detail",
-        "description": "특정 정책 문서 ID의 원문, 첨부 공문서 추출 본문(HWPX/PDF), 예산/일정, 유사 연관 정책 Top 5를 조회합니다.",
+        "description": "특정 정책 문서 ID의 원문, 원문 확보 등급(full/partial/stub), 첨부 공문서 추출 본문(HWPX/PDF/HWP/DOCX), 예산/일정, 유사 연관 정책 Top 5를 조회합니다.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -71,12 +71,23 @@ MCP_TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "get_burst_trends",
-        "description": "최근 교육정책 코퍼스의 급상승 의제(Burst), 핵심 키워드 TOP 15, 동시출현 연결축 및 4대 정책 시그널을 분석합니다.",
+        "description": "최근 교육정책 코퍼스의 급상승 의제(Burst), 5대 정책 패싯 분포, 정책 핵심 키워드 TOP 15, PMI 동시출현 연결축 및 4대 정책 시그널을 분석합니다.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "category": {"type": "string", "description": "분야 필터 (선택)"},
                 "region": {"type": "string", "description": "지역 필터 (선택)"},
+                "keyword_mode": {
+                    "type": "string",
+                    "enum": ["policy", "broad"],
+                    "default": "policy",
+                    "description": "정책 핵심어 전용(policy) 또는 확장 탐색(broad)",
+                },
+                "facet": {
+                    "type": "string",
+                    "enum": ["program", "law", "finance", "issue", "global"],
+                    "description": "5대 정책 의제 패싯 필터 (선택)",
+                },
                 "top_n": {"type": "integer", "default": 25, "minimum": 10, "maximum": 100},
             },
         },
@@ -110,11 +121,17 @@ MCP_TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "generate_policy_brief",
-        "description": "지정 주제·지역·문서유형 기준으로 6대 챕터(Ⅰ~Ⅵ) 사실 기반 마크다운 교육정책 브리핑을 즉시 생성합니다.",
+        "description": "지정 주제·템플릿(종합/의제심층/시도해외비교/원페이지)·지역·문서유형 기준으로 사실 기반 마크다운 교육정책 보고서를 즉시 생성합니다.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "theme": {"type": "string", "default": "전체 종합", "description": "주제 또는 분야명"},
+                "template": {
+                    "type": "string",
+                    "enum": ["executive", "issue_deep_dive", "comparative", "one_page_brief", "workspace_review"],
+                    "default": "executive",
+                    "description": "보고서 템플릿 유형",
+                },
                 "region": {"type": "string", "description": "특정 시도 또는 '해외' (선택)"},
                 "doc_type": {"type": "string", "description": "press/research/media/legislation/academic (선택)"},
                 "limit": {"type": "integer", "default": 60, "minimum": 5, "maximum": 150},
@@ -174,9 +191,10 @@ def _execute_tool(name: str, arguments: dict[str, Any]) -> Any:
                         "doc_type": d.doc_type,
                         "impact_level": d.impact_level,
                         "impact_score": d.impact_score,
+                        "content_status": d.content_status or "stub",
                         "budget_text": d.budget_text,
                         "published_at": d.published_at.isoformat() if d.published_at else None,
-                        "url": d.url,
+                        "url": d.canonical_url or d.url,
                     }
                     for d in docs
                 ],
@@ -204,8 +222,11 @@ def _execute_tool(name: str, arguments: dict[str, Any]) -> Any:
                 "budget_text": doc.budget_text,
                 "deadline_date": doc.deadline_date,
                 "summary_3lines": doc.summary_3lines,
-                "content": (doc.content or "")[:2500],
-                "attachment_text": (doc.attachment_text or "")[:2500] if doc.attachment_text else None,
+                "content_status": doc.content_status or "stub",
+                "content_source": doc.content_source or "rss",
+                "canonical_url": doc.canonical_url or doc.url,
+                "content": (doc.content or "")[:4000],
+                "attachment_text": (doc.attachment_text or "")[:4000] if doc.attachment_text else None,
                 "url": doc.url,
                 "related_policies": related,
             }
@@ -218,18 +239,29 @@ def _execute_tool(name: str, arguments: dict[str, Any]) -> Any:
                 query = query.filter(PolicyDocument.region.like(f"%{arguments['region']}%"))
             docs = query.order_by(desc(PolicyDocument.published_at)).limit(600).all()
             top_n = max(10, min(100, int(arguments.get("top_n", 25))))
-            res = analyze_keyword_landscape(docs, top_n=top_n, min_edge=2)
+            kw_mode = arguments.get("keyword_mode") if arguments.get("keyword_mode") in ("policy", "broad") else "policy"
+            facet = arguments.get("facet") or None
+            res = analyze_keyword_landscape(docs, top_n=top_n, min_edge=2, keyword_mode=kw_mode, facet=facet)
             return {
                 "total_docs": res["total_docs"],
+                "keyword_mode": res.get("keyword_mode", kw_mode),
+                "facet_distribution": res.get("facet_distribution", []),
                 "headline": res["headline"],
                 "signals": res["signals"],
                 "burst_keywords": res["burst_keywords"],
                 "top_keywords": [
-                    {"label": n["label"], "count": n["count"], "share": n["share"], "momentum": n.get("momentum")}
+                    {
+                        "label": n["label"],
+                        "count": n["count"],
+                        "share": n["share"],
+                        "facet": n.get("facet"),
+                        "facet_label": n.get("facet_label"),
+                        "momentum": n.get("momentum"),
+                    }
                     for n in res["network"]["nodes"][:15]
                 ],
                 "top_pairs": [
-                    {"source": e["source"], "target": e["target"], "weight": e["weight"]}
+                    {"source": e["source"], "target": e["target"], "weight": e["weight"], "pmi": e.get("pmi")}
                     for e in res["network"]["edges"][:10]
                 ],
             }
@@ -253,6 +285,7 @@ def _execute_tool(name: str, arguments: dict[str, Any]) -> Any:
 
         if name == "generate_policy_brief":
             theme = arguments.get("theme") or "전체 종합"
+            template = arguments.get("template") or "executive"
             region = arguments.get("region")
             doc_type = arguments.get("doc_type")
             limit = max(5, min(150, int(arguments.get("limit", 60))))
@@ -271,8 +304,14 @@ def _execute_tool(name: str, arguments: dict[str, Any]) -> Any:
                 )
             docs = query.order_by(desc(PolicyDocument.published_at)).limit(limit).all()
             agent = ReportAgent()
-            md, src = agent.generate_report_with_source(docs, theme=theme)
-            return {"report_source": src, "doc_count": len(docs), "markdown": md}
+            md, src, meta = agent.generate_report_bundle(docs, theme=theme, template=template)
+            return {
+                "report_source": src,
+                "template_type": meta.get("template_type", template),
+                "doc_count": len(docs),
+                "meta": meta,
+                "markdown": md,
+            }
 
         raise ValueError(f"Unknown tool: {name}")
     finally:

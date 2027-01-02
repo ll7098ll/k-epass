@@ -7,9 +7,21 @@ const cache = {
   stats: null,
   insights: null,
   insightsWithDocs: null,
+  taxonomy: null,
   reports: null,
   autosave: null,
 };
+
+const STATIC_FACET_META = {
+  program: '제도·사업',
+  law: '법령·규제',
+  finance: '재정·자원',
+  issue: '현안·대상',
+  global: '국제·비교',
+};
+
+const STATIC_POLICY_COMPOUND_RE =
+  /(?:법|법안|시행령|조례|기본계획|종합계획|추진계획|로드맵|가이드라인|예산|교부금|기금|장학금|지원사업|시범사업|특구|학점제|전형|평가제|교육과정|교과서|돌봄|보육|급식|통합지원|거점센터)$/;
 
 export function clearStaticApiCache() {
   for (const key of Object.keys(cache)) {
@@ -175,6 +187,26 @@ async function loadJson(key, filename) {
   return data;
 }
 
+async function loadTaxonomyOptional() {
+  try {
+    return await loadJson('taxonomy', 'taxonomy.json');
+  } catch {
+    return null;
+  }
+}
+
+function resolveStaticFacet(term, taxonomy = null) {
+  const map = taxonomy?.keyword_facets || taxonomy?.keyword_facet_map || null;
+  if (map && map[term]) return map[term];
+  if (/^[A-Za-z0-9\s\-&]+$/.test(term)) return 'global';
+  if (/(?:법|법안|시행령|조례|가이드라인|기본계획|종합계획|로드맵)$/.test(term)) return 'law';
+  if (/(?:예산|교부금|기금|장학금|재정|추경|수당|등록금|처우개선)$/.test(term)) return 'finance';
+  if (/(?:특구|학점제|교과서|늘봄|유보통합|전형|수능|대입|지원사업|시범사업|교육과정|연수|글로컬|RISE)/.test(term)) {
+    return 'program';
+  }
+  return 'issue';
+}
+
 function parseDateMs(iso) {
   if (!iso) return 0;
   const normalized = iso.endsWith('Z') || iso.includes('+') ? iso : `${iso}Z`;
@@ -203,32 +235,42 @@ function toDateStr(iso) {
   return String(iso).slice(0, 10);
 }
 
-function splitKeywords(raw) {
+function splitKeywords(raw, { taxonomy = null, keywordMode = 'policy' } = {}) {
   if (!raw) return [];
   const rawStr = String(raw);
   if (rawStr.includes('게시물입니다') || rawStr.includes('강화합니다') || rawStr.includes('직장어린이집')) {
     return [];
   }
+  const variantMap = taxonomy?.variant_to_canonical || null;
+  const facetMap = taxonomy?.keyword_facets || taxonomy?.keyword_facet_map || null;
+  const extraKoStops = taxonomy?.ko_stopwords ? new Set(taxonomy.ko_stopwords) : null;
+  const extraEnStops = taxonomy?.en_stopwords ? new Set(taxonomy.en_stopwords) : null;
+
   const seen = new Set();
   const out = [];
   for (const part of rawStr.split(',')) {
     const cleaned = part.trim().replace(/^#+/, '');
     if (!cleaned || cleaned.length < 2) continue;
     const low = cleaned.toLowerCase();
-    const mapped = STATIC_VARIANT_TO_CANONICAL[low];
-    let canonical = mapped || cleaned;
-    if (!mapped) {
+    const mapped = (variantMap && variantMap[low]) || STATIC_VARIANT_TO_CANONICAL[low];
+    const canonical = mapped || cleaned;
+    const isKnownPolicy = Boolean(mapped || (facetMap && facetMap[canonical]));
+
+    if (!isKnownPolicy) {
       if (STATIC_NUMERIC_RE.test(canonical)) continue;
       const isEn = /^[A-Za-z0-9\s\-&]+$/.test(canonical);
       if (isEn) {
-        if (canonical.length < 2 || STATIC_EN_STOPWORDS.has(low)) continue;
+        if (canonical.length < 2 || STATIC_EN_STOPWORDS.has(low) || extraEnStops?.has(low)) continue;
         if (canonical.length === 2 && canonical !== 'AI' && canonical !== 'IB') continue;
       } else {
         if (canonical.length > 14) continue;
-        if (STATIC_KO_STOPWORDS.has(canonical) || STATIC_KO_STOPWORDS.has(low)) continue;
+        if (STATIC_KO_STOPWORDS.has(canonical) || STATIC_KO_STOPWORDS.has(low) || extraKoStops?.has(canonical)) continue;
         if (STATIC_REGIONAL_OFFICE_RE.test(canonical)) continue;
         if (STATIC_KO_VERB_ENDING_RE.test(canonical)) continue;
         if (STATIC_MEDIA_SUFFIX_RE.test(canonical) && canonical !== '개인미디어') continue;
+      }
+      if (keywordMode === 'policy' && facetMap && !STATIC_POLICY_COMPOUND_RE.test(canonical)) {
+        continue;
       }
     }
     if (seen.has(canonical)) continue;
@@ -457,7 +499,10 @@ function detectCommunitiesStatic(nodeIds, edges, nodeCounts, nodeCategories, max
   return clusterMap;
 }
 
-function computeClientInsights(docs, topN, minEdge, includeDocs) {
+function computeClientInsights(docs, topN, minEdge, includeDocs, opts = {}) {
+  const keywordMode = opts.keywordMode === 'broad' ? 'broad' : 'policy';
+  const activeFacet = opts.facet && opts.facet !== 'all' ? opts.facet : null;
+  const taxonomy = opts.taxonomy || null;
   const totalDocs = docs.length;
   const nowIso = new Date().toISOString();
   if (totalDocs === 0) {
@@ -467,6 +512,14 @@ function computeClientInsights(docs, topN, minEdge, includeDocs) {
       global_count: 0,
       high_impact_count: 0,
       unique_keyword_count: 0,
+      keyword_mode: keywordMode,
+      active_facet: activeFacet,
+      facet_distribution: Object.entries(STATIC_FACET_META).map(([id, label]) => ({
+        id,
+        label,
+        count: 0,
+        keyword_count: 0,
+      })),
       headline: '선택한 조건에 해당하는 정책 문서가 없습니다.',
       signals: [],
       wordcloud: [],
@@ -526,7 +579,7 @@ function computeClientInsights(docs, topN, minEdge, includeDocs) {
     const dstr = validMs > 0 ? toDateStr(doc.published_at) : '';
     if (dstr) dateMap.set(dstr, (dateMap.get(dstr) || 0) + 1);
 
-    const kws = splitKeywords(doc.keywords);
+    const kws = splitKeywords(doc.keywords, { taxonomy, keywordMode });
     docKeywords.set(doc.id, kws);
     for (const kw of kws) {
       if (!kwDocs.has(kw)) kwDocs.set(kw, []);
@@ -549,8 +602,30 @@ function computeClientInsights(docs, topN, minEdge, includeDocs) {
     }
   }
 
+  // 5대 정책 패싯 집계
+  const facetDocSets = new Map(Object.keys(STATIC_FACET_META).map((f) => [f, new Set()]));
+  const facetKwCounts = new Map(Object.keys(STATIC_FACET_META).map((f) => [f, 0]));
+  const kwFacetMap = new Map();
+  for (const [kw, list] of kwDocs.entries()) {
+    const f = resolveStaticFacet(kw, taxonomy);
+    kwFacetMap.set(kw, f);
+    facetKwCounts.set(f, (facetKwCounts.get(f) || 0) + 1);
+    const dset = facetDocSets.get(f);
+    if (dset) list.forEach((d) => dset.add(d.id));
+  }
+  const facetDistribution = Object.entries(STATIC_FACET_META)
+    .map(([id, label]) => ({
+      id,
+      label,
+      doc_count: facetDocSets.get(id)?.size || 0,
+      count: facetDocSets.get(id)?.size || 0,
+      keyword_count: facetKwCounts.get(id) || 0,
+    }))
+    .sort((a, b) => b.count - a.count);
+
   const effectiveTopN = Math.max(8, Math.min(topN, 200));
   const sortedKws = [...kwDocs.entries()]
+    .filter(([kw]) => !activeFacet || kwFacetMap.get(kw) === activeFacet)
     .sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))
     .slice(0, effectiveTopN);
   const selectedSet = new Set(sortedKws.map(([k]) => k));
@@ -698,6 +773,8 @@ function computeClientInsights(docs, topN, minEdge, includeDocs) {
     }
 
     const dates = [...(kwDates.get(kw) || [])].sort();
+    const facetKey = kwFacetMap.get(kw) || 'issue';
+    const facetLabel = STATIC_FACET_META[facetKey] || '핵심 정책';
     return {
       id: kw,
       label: kw,
@@ -709,6 +786,8 @@ function computeClientInsights(docs, topN, minEdge, includeDocs) {
       centrality,
       cluster,
       category: topCat,
+      facet: facetKey,
+      facet_label: facetLabel,
       recent_count: recentCount,
       recent_7d: r7,
       baseline_weekly: baselineWeekly,
@@ -802,6 +881,8 @@ function computeClientInsights(docs, topN, minEdge, includeDocs) {
     centrality: n.centrality,
     cluster: n.cluster,
     category: n.category,
+    facet: n.facet,
+    facet_label: n.facet_label,
     recent_count: n.recent_count,
     momentum: n.momentum,
     burst_z: n.burst_z,
@@ -901,7 +982,7 @@ function computeClientInsights(docs, topN, minEdge, includeDocs) {
   const topKw = nodes[0];
   const topEdge = edges[0];
   const headline = topKw
-    ? `총 ${totalDocs}건 중 '${topCat?.name || '전체'}' 분야(${topCat?.share || 0}%)와 '${topKw.label}' 키워드(${topKw.count}건)가 가장 활발합니다.`
+    ? `총 ${totalDocs}건 중 '${topCat?.name || '전체'}' 분야(${topCat?.share || 0}%)와 정책 핵심어 '${topKw.label}'(${topKw.count}건)가 가장 활발합니다.`
     : `총 ${totalDocs}건의 정책 문서가 분석되었습니다.`;
 
   const signals = [];
@@ -909,9 +990,9 @@ function computeClientInsights(docs, topN, minEdge, includeDocs) {
     signals.push({
       id: 'top-keyword',
       type: 'dominant',
-      badge: '핵심 키워드',
+      badge: '핵심 정책어',
       title: `'${topKw.label}' 최다 출현 (${topKw.count}건)`,
-      summary: `전체 분석 문서의 ${topKw.share}%에서 등장하며 ${topKw.degree}개 키워드와 연결되어 있습니다.`,
+      summary: `전체 분석 문서의 ${topKw.share}%에서 등장하며 ${topKw.degree}개 정책 키워드와 연결되어 있습니다.`,
       metric: `${topKw.count}건`,
       related_keywords: [topKw.label, ...topKw.related.slice(0, 3).map((r) => r.keyword)],
       doc_ids: topKw.doc_ids.slice(0, 6),
@@ -963,6 +1044,9 @@ function computeClientInsights(docs, topN, minEdge, includeDocs) {
     global_count: globalCount,
     high_impact_count: highImpactCount,
     unique_keyword_count: kwDocs.size,
+    keyword_mode: keywordMode,
+    active_facet: activeFacet,
+    facet_distribution: facetDistribution,
     headline,
     signals,
     wordcloud,
@@ -1280,10 +1364,106 @@ function buildStaticCalendar(allDocs) {
   return { deadline_count: deadlineCount, total: events.length, events: events.slice(0, 60) };
 }
 
-function generateStaticReport(allDocs, theme, daysAgo, docType, region = null, schoolLevel = null, explicitDocIds = null) {
+const STATIC_REPORT_TEMPLATES = {
+  executive: {
+    label: '종합 정책 동향 보고서',
+    defaultSections: ['summary', 'keywords', 'distribution', 'briefs', 'deadlines_budgets', 'domestic_list', 'global_list'],
+  },
+  issue_deep_dive: {
+    label: '특정 정책 의제 심층 분석',
+    defaultSections: ['summary', 'lifecycle', 'briefs', 'deadlines_budgets', 'keywords', 'domestic_list', 'global_list'],
+  },
+  comparative: {
+    label: '시도·국내외 비교 벤치마킹',
+    defaultSections: ['summary', 'regional_compare', 'global_compare', 'keywords', 'briefs', 'domestic_list', 'global_list'],
+  },
+  one_page_brief: {
+    label: '원페이지 핵심 브리핑',
+    defaultSections: ['summary', 'briefs', 'deadlines_budgets', 'keywords'],
+  },
+  workspace_review: {
+    label: '보관함·실무 검토 종합 보고서',
+    defaultSections: ['summary', 'workspace_memos', 'briefs', 'deadlines_budgets', 'keywords'],
+  },
+};
+
+const STATIC_ROMAN = ['Ⅰ', 'Ⅱ', 'Ⅲ', 'Ⅳ', 'Ⅴ', 'Ⅵ', 'Ⅶ', 'Ⅷ', 'Ⅸ', 'Ⅹ', 'Ⅺ'];
+
+function extractStaticExcerpt(doc, maxChars = 220) {
+  const src = doc.summary_3lines || doc.translated_content || doc.content || doc.attachment_text || '';
+  const cleaned = String(src)
+    .split('\n')
+    .map((l) => l.replace(/^[\s•\-*·0-9.)]+/, '').trim())
+    .filter((l) => l.length >= 10 && !l.includes('관련 보도자료입니다') && !l.includes('자세한 내용은 원문'))
+    .slice(0, 2)
+    .join(' ')
+    .trim();
+  if (!cleaned) return '';
+  return cleaned.length > maxChars ? `${cleaned.slice(0, maxChars - 1).trim()}…` : cleaned;
+}
+
+function generateStaticReport(allDocs, opts = {}, taxonomy = null) {
+  const {
+    theme = '전체 종합',
+    template = 'executive',
+    keyword = '',
+    daysAgo = 0,
+    dateFrom = null,
+    dateTo = null,
+    docType = null,
+    region = null,
+    schoolLevel = null,
+    impactLevel = null,
+    collectionId = null,
+    sections = null,
+    explicitDocIds = null,
+    keywordMode = 'policy',
+  } = opts;
+
+  const tpl = STATIC_REPORT_TEMPLATES[template] || STATIC_REPORT_TEMPLATES.executive;
+  const tplId = STATIC_REPORT_TEMPLATES[template] ? template : 'executive';
+  const isCompact = tplId === 'one_page_brief';
+
+  const savedBms = readJsonStorage(STATIC_WS_BOOKMARKS_KEY, []);
+  const savedCols = readJsonStorage(STATIC_WS_COLLECTIONS_KEY, DEFAULT_STATIC_COLLECTIONS);
+  const colNameMap = new Map(savedCols.map((c) => [Number(c.id), c.name]));
+  const memoMap = new Map(
+    savedBms.map((b) => [
+      Number(b.id),
+      {
+        status: b.workspace?.status || 'reviewing',
+        memo: b.workspace?.memo || '',
+        tags: b.workspace?.tags || '',
+        collection_name: colNameMap.get(Number(b.workspace?.collection_id || 1)) || '기본 보관함',
+      },
+    ])
+  );
+
+  let targetIds = Array.isArray(explicitDocIds) && explicitDocIds.length > 0 ? explicitDocIds : null;
+  if (!targetIds && collectionId) {
+    targetIds = savedBms
+      .filter((b) => Number(b.workspace?.collection_id || 1) === Number(collectionId))
+      .map((b) => Number(b.id));
+  } else if (!targetIds && tplId === 'workspace_review' && savedBms.length > 0) {
+    targetIds = savedBms.map((b) => Number(b.id));
+  }
+
+  const hasExplicitFilter = Boolean(
+    targetIds ||
+      collectionId ||
+      (theme && theme !== '전체 종합') ||
+      (keyword && keyword.trim()) ||
+      (docType && docType !== '전체') ||
+      (region && region !== '전체') ||
+      (schoolLevel && schoolLevel !== '전체') ||
+      (impactLevel && impactLevel !== '전체') ||
+      dateFrom ||
+      dateTo
+  );
+
   let docs = allDocs;
-  if (Array.isArray(explicitDocIds) && explicitDocIds.length > 0) {
-    const idSet = new Set(explicitDocIds);
+  if (targetIds) {
+    const idSet = new Set(targetIds);
     docs = allDocs.filter((d) => idSet.has(d.id));
   } else {
     if (docType && docType !== '전체') {
@@ -1299,13 +1479,35 @@ function generateStaticReport(allDocs, theme, daysAgo, docType, region = null, s
     if (schoolLevel && schoolLevel !== '전체') {
       docs = docs.filter((d) => d.school_level === schoolLevel);
     }
-    if (daysAgo > 0) {
+    if (impactLevel && impactLevel !== '전체') {
+      docs = docs.filter((d) => (d.impact_level || 'MEDIUM').toUpperCase() === impactLevel.toUpperCase());
+    }
+    if (dateFrom) {
+      docs = docs.filter((d) => toDateStr(d.published_at) >= dateFrom);
+    }
+    if (dateTo) {
+      docs = docs.filter((d) => {
+        const ds = toDateStr(d.published_at);
+        return ds && ds <= dateTo;
+      });
+    }
+    if (!dateFrom && !dateTo && daysAgo > 0) {
       const nowMs = Date.now();
       const cutoff = computeSafeAnchorMs(docs, nowMs) - daysAgo * 86400 * 1000;
       docs = docs.filter((d) => {
         const t = parseValidPublishedMs(d.published_at, nowMs);
         return t > 0 && t >= cutoff;
       });
+    }
+    if (keyword && keyword.trim()) {
+      const kwLow = keyword.trim().toLowerCase();
+      docs = docs.filter((d) =>
+        [d.title, d.translated_title, d.content, d.attachment_text, d.keywords]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase()
+          .includes(kwLow)
+      );
     }
     if (theme && theme !== '전체 종합') {
       const q = theme.toLowerCase();
@@ -1314,107 +1516,319 @@ function generateStaticReport(allDocs, theme, daysAgo, docType, region = null, s
       );
     }
     docs = docs.slice(0, 150);
-    if (docs.length < 5) docs = allDocs.slice(0, 100);
+    if (docs.length === 0 && !hasExplicitFilter) {
+      docs = allDocs.slice(0, 100);
+    }
   }
 
-  const landscape = computeClientInsights(docs, 30, 2, false);
+  if (docs.length === 0) {
+    return null;
+  }
+
+  const activeSections =
+    Array.isArray(sections) && sections.length > 0 ? sections : tpl.defaultSections;
+
+  const landscape = computeClientInsights(docs, 35, 2, false, { keywordMode, taxonomy });
   const todayIso = new Date().toISOString().slice(0, 10);
   const [y, m, d] = todayIso.split('-');
   const todayKr = `${y}년 ${m}월 ${d}일`;
+
   const suffixes = [];
+  if (collectionId) suffixes.push(`보관함:${colNameMap.get(Number(collectionId)) || collectionId}`);
+  else if (targetIds) suffixes.push(`선택 ${docs.length}건`);
+  if (keyword && keyword.trim()) suffixes.push(`#${keyword.trim()}`);
   if (region && region !== '전체') suffixes.push(region);
   if (docType && docType !== '전체') suffixes.push(DOC_TYPE_LABELS[docType] || docType);
   if (schoolLevel && schoolLevel !== '전체') suffixes.push(schoolLevel);
-  if (daysAgo > 0) suffixes.push(`최근 ${daysAgo}일`);
+  if (impactLevel && impactLevel !== '전체') suffixes.push(`영향도 ${impactLevel}`);
+  if (dateFrom || dateTo) suffixes.push(`${dateFrom || '~'}~${dateTo || '현재'}`);
+  else if (daysAgo > 0) suffixes.push(`최근 ${daysAgo}일`);
   const scopeSuffix = suffixes.length > 0 ? ` · ${suffixes.join(' / ')}` : '';
   const themeLabel = `${theme || '전체 종합'}${scopeSuffix}`;
 
-  const domestic = [];
-  const international = [];
-  const highImpact = [];
+  const domesticDocs = [];
+  const intlDocs = [];
+  const budgetDocs = [];
+  const deadlineDocs = [];
+  let fulltextCount = 0;
+
   for (const doc of docs) {
-    const title = doc.translated_title || doc.title;
     const reg = doc.region || '기타';
-    const dtStr = toDateStr(doc.published_at);
-    const bullet = `- **[${doc.source_name} · ${reg}]** ${title}${dtStr ? ` (${dtStr})` : ''}`;
-    if (doc.impact_level === 'HIGH') highImpact.push(bullet);
-    if (reg.startsWith('해외') || reg.startsWith('국제기구') || doc.lang !== 'ko') international.push(bullet);
-    else domestic.push(bullet);
+    const isFull =
+      doc.content_status === 'full' ||
+      doc.attachment_parse_status === 'parsed' ||
+      String(doc.content || '').length >= 450;
+    if (isFull) fulltextCount += 1;
+    if (doc.budget_text) budgetDocs.push(doc);
+    if (doc.deadline_date) deadlineDocs.push(doc);
+    if (reg.startsWith('해외') || reg.startsWith('국제기구') || doc.lang !== 'ko') intlDocs.push(doc);
+    else domesticDocs.push(doc);
   }
 
+  const fulltextPct = Number(((fulltextCount / docs.length) * 100).toFixed(1));
   const typeSummary = landscape.doc_type_distribution
     .map((t) => `${DOC_TYPE_LABELS[t.type] || t.type} ${t.count}건`)
     .join(' · ');
 
-  const topNodes = landscape.network.nodes.slice(0, 12);
-  const kwRows =
-    topNodes
-      .map(
-        (n, idx) =>
-          `| ${idx + 1} | **${n.label}** | ${n.count}건 (${n.share}%) | ${n.related.slice(0, 3).map((r) => r.keyword).join(', ') || '-'} |`
-      )
-      .join('\n') || '| - | 키워드 없음 | 0건 | - |';
+  const parts = [
+    `# 교육정책 동향 보고서 — ${themeLabel} (${todayKr})`,
+    '',
+    `> **보고서 유형**: ${tpl.label}  `,
+    `> **핵심 요약**: ${landscape.headline}  `,
+    `> **분석 범위**: 총 **${docs.length}건** (국내 ${domesticDocs.length}건 · 국외 ${intlDocs.length}건 · 원문/첨부 전문 확보 ${fulltextCount}건(${fulltextPct}%) / ${typeSummary})`,
+    '',
+    '---',
+  ];
 
-  const edgeBullets =
-    landscape.network.edges
-      .slice(0, 6)
-      .map((e) => `- **${e.source} — ${e.target}**: 함께 나온 문서 **${e.weight}건**`)
-      .join('\n') || '- 함께 자주 다뤄진 주제 쌍이 아직 충분하지 않습니다.';
+  let secIdx = 0;
+  const nextHeading = (txt) => {
+    const rom = STATIC_ROMAN[secIdx] || String(secIdx + 1);
+    secIdx += 1;
+    return `## ${rom}. ${txt}`;
+  };
 
-  const catRows =
-    landscape.category_distribution
-      .map((c) => `| ${c.name} | ${c.count}건 | ${c.share}% |`)
-      .join('\n') || '| 자료 없음 | 0건 | 0% |';
+  const docBullet = (doc) => {
+    const title = doc.translated_title || doc.title;
+    const reg = doc.region || '기타';
+    const dtStr = toDateStr(doc.published_at);
+    const link = doc.canonical_url || doc.url || '';
+    const budgetTag = doc.budget_text ? ` · 예산 ${doc.budget_text}` : '';
+    const idTag = doc.id ? ` \`[#${doc.id}]\`` : '';
+    const citeTag = link ? ` — [원문](${link})` : '';
+    return `- **[${doc.source_name} · ${reg}]** ${title}${dtStr ? ` (${dtStr})` : ''}${budgetTag}${idTag}${citeTag}`;
+  };
 
+  const topNodes = landscape.network.nodes;
   const topCat = landscape.category_distribution[0] || { name: '-', count: 0, share: 0 };
   const topKw = topNodes[0] || { label: '-', count: 0 };
+  const focusKw = keyword.trim() || (theme !== '전체 종합' ? theme : '');
 
-  const content = `# 교육정책 동향 보고서 — ${themeLabel} (${todayKr})
+  for (const secId of activeSections) {
+    if (secId === 'summary') {
+      const burstLines = (landscape.burst_keywords || [])
+        .slice(0, isCompact ? 4 : 6)
+        .map((b) => `- **${b.keyword}** (${b.category}): 최근 7일 **${b.recent_7d}건**`)
+        .join('\n') || '- 단기 급상승 신호가 감지된 정책 키워드가 아직 충분하지 않습니다.';
+      parts.push(
+        '',
+        nextHeading('요약 및 시그널'),
+        `- **분석 규모**: 총 ${docs.length}건 (원문·첨부 전문 확보 ${fulltextCount}건)`,
+        `- **가장 활발한 분야**: ${topCat.name} (${topCat.count}건, ${topCat.share}%)`,
+        `- **핵심 정책 키워드**: ${topKw.label} (${topKw.count}건)`,
+        `- **주요 정책 (HIGH)**: ${landscape.high_impact_count}건 · 예산 명시 ${budgetDocs.length}건 · 기한 명시 ${deadlineDocs.length}건`,
+        '',
+        '### 급상승 정책 의제 (최근 7일 모멘텀)',
+        burstLines,
+        '',
+        '---'
+      );
+    } else if (secId === 'lifecycle') {
+      const lc = buildStaticLifecycle(docs, focusKw, '전체', 0);
+      const rows = lc.lanes
+        .map((l) => {
+          const rep = l.docs[0] ? `${String(l.docs[0].title || '').slice(0, 48)} [#${l.docs[0].id}]` : '-';
+          const span = l.first_date && l.last_date ? `${l.first_date} ~ ${l.last_date}` : '-';
+          return `| ${l.step}단계 | **${l.label}** | ${l.count}건 | ${span} | ${rep.replace(/\|/g, '·')} |`;
+        })
+        .join('\n');
+      parts.push(
+        '',
+        nextHeading('정책 생애주기 5단계 추이'),
+        '| 단계 | 정책 채널 레인 | 건수 | 보도 기간 | 대표 문서 |',
+        '| :---: | :--- | :---: | :--- | :--- |',
+        rows,
+        '',
+        '---'
+      );
+    } else if (secId === 'regional_compare') {
+      const rc = buildStaticRegionalCompare(docs, [], focusKw, 0);
+      const rows = (rc.side_by_side || [])
+        .map((item) => {
+          const kws = (item.top_keywords || []).slice(0, 4).map((k) => k.keyword).join(', ') || '-';
+          return `| **${item.region}** | ${item.total_count}건 | ${item.high_impact_count}건 | ${kws} |`;
+        })
+        .join('\n') || '| 자료 없음 | 0건 | 0건 | - |';
+      parts.push(
+        '',
+        nextHeading('전국 시도교육청 확산 · 비교'),
+        '| 비교 권역 | 문서 수 | 주요 정책(HIGH) | 핵심 정책 키워드 |',
+        '| :--- | :---: | :---: | :--- |',
+        rows,
+        '',
+        '---'
+      );
+    } else if (secId === 'global_compare') {
+      const gc = buildStaticGlobalCompare(docs, '', 0);
+      const rows = (gc.domain_overview || [])
+        .filter((r) => r.domestic_count + r.global_count > 0)
+        .slice(0, 8)
+        .map((r) => `| ${r.domain} | ${r.domestic_count}건 | ${r.global_count}건 | ${r.domestic_count + r.global_count}건 |`)
+        .join('\n') || '| 자료 없음 | 0건 | 0건 | 0건 |';
+      parts.push(
+        '',
+        nextHeading('국내 vs 해외 교육정책 대조 벤치마킹'),
+        '| 실질 정책 영역 | 국내 | 해외 | 합계 |',
+        '| :--- | :---: | :---: | :---: |',
+        rows,
+        '',
+        '---'
+      );
+    } else if (secId === 'workspace_memos') {
+      const statusLabels = { applied: '검토 완료 · 정책 반영', reviewing: '검토 진행 중', unread: '미열람 · 대기' };
+      const groups = { applied: [], reviewing: [], unread: [] };
+      docs.forEach((doc) => {
+        const m = memoMap.get(Number(doc.id)) || { status: 'reviewing', memo: '', collection_name: '' };
+        const key = groups[m.status] ? m.status : 'reviewing';
+        groups[key].push({ doc, info: m });
+      });
+      parts.push('', nextHeading('보관함 검토 현황 및 실무자 메모'));
+      for (const stKey of ['applied', 'reviewing', 'unread']) {
+        if (groups[stKey].length === 0) continue;
+        parts.push('', `### ${statusLabels[stKey]} (${groups[stKey].length}건)`);
+        groups[stKey].forEach(({ doc, info }) => {
+          parts.push(docBullet(doc));
+          if (info.memo) parts.push(`  > 실무 메모: ${info.memo}`);
+        });
+      }
+      parts.push('', '---');
+    } else if (secId === 'briefs') {
+      const limit = isCompact ? 5 : 8;
+      const ranked = [...docs]
+        .sort(
+          (a, b) =>
+            (b.impact_level === 'HIGH' ? 1 : 0) - (a.impact_level === 'HIGH' ? 1 : 0) ||
+            Number(b.impact_score || 50) - Number(a.impact_score || 50)
+        )
+        .slice(0, limit);
+      parts.push('', nextHeading(`주요 정책 심층 브리프 (Top ${ranked.length})`));
+      ranked.forEach((doc, idx) => {
+        const title = doc.translated_title || doc.title;
+        const link = doc.canonical_url || doc.url || '';
+        const metaBits = [
+          toDateStr(doc.published_at) || '일자 미상',
+          `영향도 **${doc.impact_level || 'MEDIUM'}**`,
+          `학교급 ${doc.school_level || '전체'}`,
+        ];
+        if (doc.budget_text) metaBits.push(`예산 **${doc.budget_text}**`);
+        if (doc.deadline_date) metaBits.push(`기준일 **${doc.deadline_date}**`);
+        parts.push(`### ${idx + 1}. [${doc.source_name} · ${doc.region || '기타'}] ${title} \`[#${doc.id}]\``);
+        parts.push(`- **메타정보**: ${metaBits.join(' · ')}${link ? ` · [원문 바로가기](${link})` : ''}`);
+        const ex = extractStaticExcerpt(doc, isCompact ? 180 : 250);
+        if (ex) parts.push(`> ${ex}`);
+      });
+      parts.push('', '---');
+    } else if (secId === 'deadlines_budgets') {
+      parts.push('', nextHeading('시행·마감 일정 및 예산 점검표'));
+      if (deadlineDocs.length > 0) {
+        const dlRows = deadlineDocs
+          .slice(0, 10)
+          .map((d) => `| **${d.deadline_date}** | ${d.source_name} | ${(d.translated_title || d.title || '').slice(0, 48).replace(/\|/g, '·')} \`[#${d.id}]\` | ${d.budget_text || '-'} |`)
+          .join('\n');
+        parts.push('### 시행 · 마감 기준일', '| 기준일 | 기관 | 정책명 | 예산 |', '| :---: | :--- | :--- | :--- |', dlRows, '');
+      }
+      if (budgetDocs.length > 0) {
+        const bgRows = budgetDocs
+          .slice(0, 10)
+          .map((d) => `| **${d.budget_text}** | ${d.source_name} | ${(d.translated_title || d.title || '').slice(0, 48).replace(/\|/g, '·')} \`[#${d.id}]\` |`)
+          .join('\n');
+        parts.push('### 예산 규모 확인 정책', '| 예산 규모 | 기관 | 정책명 |', '| :--- | :--- | :--- |', bgRows);
+      }
+      if (deadlineDocs.length === 0 && budgetDocs.length === 0) {
+        parts.push('- 본 분석 범위에서 명시적 시행일 또는 예산 수치가 확인된 문서가 없습니다.');
+      }
+      parts.push('', '---');
+    } else if (secId === 'keywords') {
+      const kwShown = topNodes.slice(0, isCompact ? 8 : 12);
+      const kwRows =
+        kwShown
+          .map(
+            (n, idx) =>
+              `| ${idx + 1} | **${n.label}** | ${n.facet_label || '정책'} | ${n.count}건 (${n.share}%) | ${n.related.slice(0, 3).map((r) => r.keyword).join(', ') || '-'} |`
+          )
+          .join('\n') || '| - | 키워드 없음 | - | 0건 | - |';
+      const edgeBullets =
+        landscape.network.edges
+          .slice(0, isCompact ? 4 : 6)
+          .map((e) => `- **${e.source} — ${e.target}**: 함께 나온 문서 **${e.weight}건**`)
+          .join('\n') || '- 함께 자주 다뤄진 주제 쌍이 아직 충분하지 않습니다.';
+      parts.push(
+        '',
+        nextHeading('주요 키워드 분석'),
+        '',
+        `### 1. 상위 정책 키워드 (Top ${kwShown.length})`,
+        '| 순위 | 정책 키워드 | 정책 유형 | 문서 수 (비중) | 함께 쓰인 키워드 |',
+        '| :---: | :--- | :--- | :---: | :--- |',
+        kwRows,
+        '',
+        '### 2. 함께 자주 쓰인 주제 (정책 연계 쌍)',
+        edgeBullets,
+        '',
+        '---'
+      );
+    } else if (secId === 'distribution') {
+      const catRows =
+        landscape.category_distribution
+          .map((c) => `| ${c.name} | ${c.count}건 | ${c.share}% |`)
+          .join('\n') || '| 자료 없음 | 0건 | 0% |';
+      parts.push(
+        '',
+        nextHeading('분야별 · 권역별 현황'),
+        '| 정책 분야 | 건수 | 비중 |',
+        '| :--- | :---: | :---: |',
+        catRows,
+        '',
+        '---'
+      );
+    } else if (secId === 'domestic_list') {
+      parts.push(
+        '',
+        nextHeading('국내 자료 목록'),
+        domesticDocs.slice(0, 18).map(docBullet).join('\n') || '- 해당 조건의 국내 자료가 없습니다.',
+        '',
+        '---'
+      );
+    } else if (secId === 'global_list') {
+      parts.push(
+        '',
+        nextHeading('국외 자료 목록'),
+        intlDocs.slice(0, 12).map(docBullet).join('\n') || '- 해당 조건의 국외 자료가 없습니다.',
+        '',
+        '---'
+      );
+    }
+  }
 
-> **요약**: ${landscape.headline}  
-> **대상 문서**: 총 **${docs.length}건** (국내 ${domestic.length}건 · 국외 ${international.length}건 / ${typeSummary})
+  while (parts.length > 0 && (parts[parts.length - 1] === '' || parts[parts.length - 1] === '---')) {
+    parts.pop();
+  }
+  const content = `${parts.join('\n')}\n`;
 
----
-
-## Ⅰ. 요약
-- **가장 활발한 분야**: ${topCat.name} (${topCat.count}건, ${topCat.share}%)
-- **가장 많이 다뤄진 키워드**: ${topKw.label} (${topKw.count}건)
-- **주요 정책**: ${landscape.high_impact_count}건 (전체 ${docs.length}건 중)
-
----
-
-## Ⅱ. 주요 키워드
-
-### 1. 상위 키워드 (Top 12)
-| 순위 | 키워드 | 문서 수 (비중) | 함께 쓰인 키워드 |
-| :--- | :--- | :--- | :--- |
-${kwRows}
-
-### 2. 함께 자주 쓰인 주제
-${edgeBullets}
-
----
-
-## Ⅲ. 분야별 현황
-| 정책 분야 | 건수 | 비중 |
-| :--- | :--- | :--- |
-${catRows}
-
----
-
-## Ⅳ. 주요 정책
-${highImpact.slice(0, 8).join('\n') || '- 해당 조건에서 주요 정책으로 분류된 자료가 없습니다.'}
-
----
-
-## Ⅴ. 국내 자료 목록
-${domestic.slice(0, 15).join('\n') || '- 해당 조건의 국내 자료가 없습니다.'}
-
----
-
-## Ⅵ. 국외 자료 목록
-${international.slice(0, 10).join('\n') || '- 해당 조건의 국외 자료가 없습니다.'}
-`;
+  const meta = {
+    template_type: tplId,
+    template_label: tpl.label,
+    theme: themeLabel,
+    keyword_mode: keywordMode,
+    total_docs: docs.length,
+    korean_count: domesticDocs.length,
+    global_count: intlDocs.length,
+    high_impact_count: landscape.high_impact_count,
+    fulltext_count: fulltextCount,
+    fulltext_pct: fulltextPct,
+    budget_count: budgetDocs.length,
+    deadline_count: deadlineDocs.length,
+    top_categories: landscape.category_distribution.slice(0, 8),
+    top_keywords: topNodes.slice(0, 10).map((n) => ({
+      label: n.label,
+      count: n.count,
+      share: n.share,
+      facet: n.facet,
+      facet_label: n.facet_label,
+    })),
+    facet_distribution: landscape.facet_distribution || [],
+    sections: activeSections,
+    doc_ids: docs.map((doc) => doc.id).slice(0, 200),
+    ai_enhanced: false,
+  };
 
   const report = {
     id: Date.now(),
@@ -1422,6 +1836,9 @@ ${international.slice(0, 10).join('\n') || '- 해당 조건의 국외 자료가 
     title: `[${themeLabel} 교육정책 보고서] ${todayIso}`,
     content,
     report_source: 'rule',
+    template_type: tplId,
+    meta,
+    meta_json: JSON.stringify(meta),
     created_at: new Date().toISOString(),
   };
   sessionReports = [report, ...sessionReports];
@@ -1439,12 +1856,33 @@ export async function staticApiFetch(path, options = {}) {
     return makeJsonResponse(stats);
   }
 
+  if (pathname === '/api/keywords/taxonomy') {
+    const taxonomy = await loadTaxonomyOptional();
+    return makeJsonResponse(
+      taxonomy || {
+        facets: Object.entries(STATIC_FACET_META).map(([id, label]) => ({ id, label })),
+        keyword_facets: {},
+        variant_to_canonical: STATIC_VARIANT_TO_CANONICAL,
+      }
+    );
+  }
+
+  if (pathname === '/api/reports/templates') {
+    return makeJsonResponse({
+      templates: Object.entries(STATIC_REPORT_TEMPLATES).map(([id, t]) => ({
+        id,
+        label: t.label,
+        default_sections: t.defaultSections,
+      })),
+    });
+  }
+
   if (pathname === '/api/documents') {
     const allDocs = await loadJson('documents', 'documents.json');
     const filtered = filterDocuments(allDocs, params);
     const sorted = sortDocuments(filtered, params.get('sort_by') || 'latest');
     const offset = Math.max(0, Number(params.get('offset')) || 0);
-    const limit = Math.max(1, Math.min(200, Number(params.get('limit')) || 50));
+    const limit = Math.max(1, Math.min(1000, Number(params.get('limit')) || 50));
     const sliced = sorted.slice(offset, offset + limit);
     const headers = { 'X-Total-Count': String(sorted.length) };
     if (params.get('include_meta') === 'true') {
@@ -1490,7 +1928,7 @@ export async function staticApiFetch(path, options = {}) {
             source_name: p.source_name,
             doc_type: p.doc_type || 'press',
             published_at: p.published_at,
-            url: p.url,
+            url: p.canonical_url || p.url,
           }))
       : [];
     return makeJsonResponse({ ...found, related_story_docs: peers });
@@ -1526,6 +1964,8 @@ export async function staticApiFetch(path, options = {}) {
   }
 
   if (pathname === '/api/analytics/insights') {
+    const keywordMode = params.get('keyword_mode') === 'broad' ? 'broad' : 'policy';
+    const facet = params.get('facet') || 'all';
     const hasFilter = Boolean(
       (params.get('category') && params.get('category') !== '전체') ||
         (params.get('doc_type') && params.get('doc_type') !== '전체') ||
@@ -1533,7 +1973,9 @@ export async function staticApiFetch(path, options = {}) {
         (params.get('school_level') && params.get('school_level') !== '전체') ||
         (params.get('impact_level') && params.get('impact_level') !== '전체') ||
         Number(params.get('days_ago')) > 0 ||
-        (params.get('search') || '').trim()
+        (params.get('search') || '').trim() ||
+        keywordMode !== 'policy' ||
+        (facet && facet !== 'all')
     );
     const topN = Number(params.get('top_n')) || 90;
     const minEdge = Number(params.get('min_edge')) || 1;
@@ -1550,9 +1992,14 @@ export async function staticApiFetch(path, options = {}) {
       }
     }
 
-    const allDocs = await loadJson('documents', 'documents.json');
+    const [allDocs, taxonomy] = await Promise.all([
+      loadJson('documents', 'documents.json'),
+      loadTaxonomyOptional(),
+    ]);
     const filtered = filterDocuments(allDocs, params);
-    return makeJsonResponse(computeClientInsights(filtered, topN, minEdge, includeDocs));
+    return makeJsonResponse(
+      computeClientInsights(filtered, topN, minEdge, includeDocs, { keywordMode, facet, taxonomy })
+    );
   }
 
   if (pathname === '/api/reports' && method === 'GET') {
@@ -1597,12 +2044,10 @@ export async function staticApiFetch(path, options = {}) {
   }
 
   if (pathname === '/api/reports/generate' && method === 'POST') {
-    const allDocs = await loadJson('documents', 'documents.json');
-    const theme = params.get('theme') || '전체 종합';
-    const daysAgo = Number(params.get('days_ago')) || 0;
-    const docType = params.get('doc_type') || null;
-    const region = params.get('region') || null;
-    const schoolLevel = params.get('school_level') || null;
+    const [allDocs, taxonomy] = await Promise.all([
+      loadJson('documents', 'documents.json'),
+      loadTaxonomyOptional(),
+    ]);
     const rawIds = params.get('doc_ids') || '';
     const explicitIds = rawIds
       ? rawIds
@@ -1610,7 +2055,34 @@ export async function staticApiFetch(path, options = {}) {
           .map((x) => Number(x.trim()))
           .filter((n) => Number.isFinite(n) && n > 0)
       : null;
-    const created = generateStaticReport(allDocs, theme, daysAgo, docType, region, schoolLevel, explicitIds);
+    const rawSections = params.get('sections') || '';
+    const sectionsList = rawSections ? rawSections.split(',').map((s) => s.trim()).filter(Boolean) : null;
+    const created = generateStaticReport(
+      allDocs,
+      {
+        theme: params.get('theme') || '전체 종합',
+        template: params.get('template') || 'executive',
+        keyword: params.get('keyword') || '',
+        daysAgo: Number(params.get('days_ago')) || 0,
+        dateFrom: params.get('date_from') || null,
+        dateTo: params.get('date_to') || null,
+        docType: params.get('doc_type') || null,
+        region: params.get('region') || null,
+        schoolLevel: params.get('school_level') || null,
+        impactLevel: params.get('impact_level') || null,
+        collectionId: params.get('collection_id') ? Number(params.get('collection_id')) : null,
+        sections: sectionsList,
+        explicitDocIds: explicitIds,
+        keywordMode: params.get('keyword_mode') || 'policy',
+      },
+      taxonomy
+    );
+    if (!created) {
+      return makeJsonResponse(
+        { detail: '선택한 필터 조건에 일치하는 정책 문서가 없습니다. 필터 범위를 넓혀 주세요.' },
+        404
+      );
+    }
     return makeJsonResponse(created);
   }
 

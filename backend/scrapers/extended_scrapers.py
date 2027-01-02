@@ -163,6 +163,7 @@ EXTENDED_SOURCES_REGISTRY = [
         "department": "교육 전문언론",
         "lang": "ko",
         "mode": "google_news_kr",
+        "direct_rss_url": "https://www.hangyo.com/rss/allArticle.xml",
         "query": "site:hangyo.com",
         "limit": 4,
     },
@@ -174,6 +175,7 @@ EXTENDED_SOURCES_REGISTRY = [
         "department": "교육 전문언론",
         "lang": "ko",
         "mode": "google_news_kr",
+        "direct_rss_url": "https://www.edupress.kr/rss/allArticle.xml",
         "query": "site:edupress.kr",
         "limit": 4,
     },
@@ -185,6 +187,7 @@ EXTENDED_SOURCES_REGISTRY = [
         "department": "고등교육 전문언론",
         "lang": "ko",
         "mode": "google_news_kr",
+        "direct_rss_url": "https://news.unn.net/rss/allArticle.xml",
         "query": "site:unn.net",
         "limit": 4,
     },
@@ -196,6 +199,7 @@ EXTENDED_SOURCES_REGISTRY = [
         "department": "입시·고교 교육언론",
         "lang": "ko",
         "mode": "google_news_kr",
+        "direct_rss_url": "https://www.veritas-a.com/rss/allArticle.xml",
         "query": "site:veritas-a.com",
         "limit": 4,
     },
@@ -302,14 +306,140 @@ class ExtendedSourceScraper(BaseScraper):
             items = self._fetch_korea_kr_rss()
             if items:
                 return items
-            # 공식 RSS 일시 장애 시 Google News 도메인 필터 폴백
             return self._fetch_google_news(
                 self.source_info.get("fallback_query", "site:korea.kr 교육"),
                 lang="ko",
             )
+        # 1차 공식 직접 피드/게시판이 지정된 경우 우선 시도 후 실패 시 Google News 폴백
+        direct_rss = self.source_info.get("direct_rss_url")
+        if direct_rss:
+            direct_items = self._fetch_direct_rss(direct_rss)
+            if direct_items:
+                return direct_items
+        if self.source_info.get("key") == "MOE_LAW_NOTICE":
+            moe_law = self._fetch_moe_law_board()
+            if moe_law:
+                return moe_law
+
         if mode == "google_news_en":
             return self._fetch_google_news(self.source_info["query"], lang="en")
         return self._fetch_google_news(self.source_info["query"], lang="ko")
+
+    def _fetch_moe_law_board(self) -> list[dict]:
+        """교육부 공식 입법·행정예고 게시판(boardID=337) 1차 직접 수집"""
+        from parsers.article_fetcher import fetch_full_article
+
+        list_url = "https://www.moe.go.kr/boardCnts/listRenew.do?boardID=337&m=030302&s=moe"
+        limit = int(self.source_info.get("limit", 4))
+        try:
+            r = requests.get(list_url, headers=HEADERS, verify=False, timeout=9)
+            if r.status_code != 200:
+                return []
+            cookies = getattr(r, "cookies", None)
+            soup = BeautifulSoup(r.text, "html.parser")
+            posts = []
+            for row in soup.select("table tbody tr")[: limit * 2]:
+                title_el = row.select_one("td.tal a, td a")
+                date_el = row.select_one("td:nth-child(5), td.date")
+                if not title_el:
+                    continue
+                title = re.sub(r"\s+", " ", title_el.get_text(strip=True))
+                onclick = title_el.get("onclick", "")
+                m = re.search(r"goView\('(\d+)',\s*'(\d+)'", onclick)
+                if not m or len(title) < 5:
+                    continue
+                detail_url = normalize_url(
+                    f"https://www.moe.go.kr/boardCnts/viewRenew.do?boardID={m.group(1)}&boardSeq={m.group(2)}&s=moe&m=030302"
+                )
+                pub_dt = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+                if date_el:
+                    d_txt = date_el.get_text(strip=True)
+                    try:
+                        pub_dt = datetime.datetime.strptime(d_txt[:10], "%Y-%m-%d")
+                    except Exception:
+                        pass
+                fetched = fetch_full_article(
+                    detail_url,
+                    title=title,
+                    doc_type="legislation",
+                    source_name=self.source_name,
+                    timeout=7,
+                    cookies=cookies,
+                    referer=list_url,
+                )
+                body = fetched.get("content") or f"교육부 법령·행정예고: {title}"
+                posts.append({
+                    "title": title,
+                    "content": body,
+                    "url": detail_url,
+                    "canonical_url": detail_url,
+                    "content_source": fetched.get("content_source") or "html_body",
+                    "published_at": fetched.get("published_at") or pub_dt,
+                    "lang": "ko",
+                    "region": self.region,
+                    "department": self.department,
+                    "doc_type": self.doc_type,
+                    "attachment_url": fetched.get("attachment_url"),
+                    "attachment_name": fetched.get("attachment_name"),
+                })
+                if len(posts) >= limit:
+                    break
+            return posts
+        except Exception:
+            return []
+
+    def _fetch_direct_rss(self, rss_url: str) -> list[dict]:
+        """교육 전문언론/기관 공식 RSS 1차 수집 (+ 원문/발췌 자동 추출)"""
+        from parsers.article_fetcher import fetch_full_article
+
+        limit = int(self.source_info.get("limit", 4))
+        try:
+            r = requests.get(rss_url, headers=HEADERS, verify=False, timeout=8)
+            if r.status_code != 200:
+                return []
+            root = ET.fromstring(r.content)
+            items = root.findall(".//item")
+            posts = []
+            for item in items[: limit * 2]:
+                title = (item.findtext("title") or "").strip()
+                link = normalize_url(item.findtext("link") or "")
+                desc = _clean_html_text(item.findtext("description"))
+                pub_dt = _parse_rfc2822_or_iso(item.findtext("pubDate"))
+                if not title or not link or is_noisy_rss_item(title, self.source_name, pub_dt):
+                    continue
+                content = desc
+                c_source = "rss_summary" if len(desc) >= 120 else "fallback_stub"
+                fetched = fetch_full_article(
+                    link,
+                    title=title,
+                    doc_type=self.doc_type,
+                    source_name=self.source_name,
+                    timeout=6,
+                )
+                if fetched.get("content") and len(fetched["content"]) > len(content):
+                    content = fetched["content"]
+                    c_source = fetched.get("content_source") or "html_body"
+                if not content or len(content) < 20:
+                    content = f"[{self.source_name}] {title}"
+                posts.append({
+                    "title": title,
+                    "content": content,
+                    "url": link,
+                    "canonical_url": fetched.get("canonical_url") or link,
+                    "content_source": c_source,
+                    "published_at": pub_dt,
+                    "lang": self.lang,
+                    "region": self.region,
+                    "department": self.department,
+                    "doc_type": self.doc_type,
+                    "attachment_url": fetched.get("attachment_url"),
+                    "attachment_name": fetched.get("attachment_name"),
+                })
+                if len(posts) >= limit:
+                    break
+            return posts
+        except Exception:
+            return []
 
     def _fetch_arxiv(self) -> list[dict]:
         """arXiv 공식 Atom API에서 최신 교육/AI(EdTech) 학술 논문 수집"""
@@ -352,6 +482,8 @@ class ExtendedSourceScraper(BaseScraper):
                     "title": title,
                     "content": summary or f"arXiv academic paper: {title}",
                     "url": url,
+                    "canonical_url": url,
+                    "content_source": "api_full" if len(summary) >= 150 else "rss_summary",
                     "published_at": _parse_rfc2822_or_iso(published_el.text if published_el is not None else None),
                     "lang": "en",
                     "region": self.region,
@@ -365,7 +497,9 @@ class ExtendedSourceScraper(BaseScraper):
             return self.fail(f"arXiv API 오류: {e}")
 
     def _fetch_korea_kr_rss(self) -> list[dict]:
-        """대한민국 정책브리핑 공식 RSS에서 교육 관련 정책만 선별 수집"""
+        """대한민국 정책브리핑 공식 RSS에서 교육 관련 정책 선별 + 상세 본문/첨부 추출"""
+        from parsers.article_fetcher import fetch_full_article
+
         rss_url = self.source_info.get("rss_url", "https://www.korea.kr/rss/policy.xml")
         limit = int(self.source_info.get("limit", 5))
         try:
@@ -384,15 +518,31 @@ class ExtendedSourceScraper(BaseScraper):
                     continue
                 if not title or not link:
                     continue
+                content = desc
+                c_source = "rss_summary" if len(desc) >= 150 else "fallback_stub"
+                fetched = fetch_full_article(
+                    link,
+                    title=title,
+                    doc_type=self.doc_type,
+                    source_name=self.source_name,
+                    timeout=7,
+                )
+                if fetched.get("content") and len(fetched["content"]) > len(content):
+                    content = fetched["content"]
+                    c_source = fetched.get("content_source") or "html_body"
                 posts.append({
                     "title": title,
-                    "content": desc or f"대한민국 정책브리핑 교육 정책 소식: {title}",
+                    "content": content or f"대한민국 정책브리핑 교육 정책 소식: {title}",
                     "url": link,
+                    "canonical_url": fetched.get("canonical_url") or link,
+                    "content_source": c_source,
                     "published_at": _parse_rfc2822_or_iso(item.findtext("pubDate")),
                     "lang": "ko",
                     "region": self.region,
                     "department": self.department,
                     "doc_type": self.doc_type,
+                    "attachment_url": fetched.get("attachment_url"),
+                    "attachment_name": fetched.get("attachment_name"),
                 })
                 if len(posts) >= limit:
                     break
@@ -401,7 +551,9 @@ class ExtendedSourceScraper(BaseScraper):
             return []
 
     def _fetch_google_news(self, query: str, lang: str = "ko") -> list[dict]:
-        """Google News RSS 기반 도메인/기관 특화 실시간 수집 (429 방지 페이싱 + 최근 30일 기간 제한 포함)"""
+        """Google News RSS 기반 도메인/기관 특화 실시간 수집 + 원문 해석/추출"""
+        from parsers.article_fetcher import fetch_full_article
+
         limit = int(self.source_info.get("limit", 4))
         dated_query = query if "when:" in query else f"{query} when:30d"
         encoded_q = urllib.parse.quote(dated_query)
@@ -435,15 +587,40 @@ class ExtendedSourceScraper(BaseScraper):
                     continue
 
                 content = desc if len(desc) >= 20 else f"[{self.source_name}] {title}"
+                canonical_url = link
+                c_source = "rss_summary" if len(desc) >= 120 else "fallback_stub"
+                att_url = None
+                att_name = None
+
+                fetched = fetch_full_article(
+                    link,
+                    title=title,
+                    doc_type=self.doc_type,
+                    source_name=self.source_name,
+                    timeout=6,
+                )
+                if fetched.get("canonical_url"):
+                    canonical_url = fetched["canonical_url"]
+                if fetched.get("content") and len(fetched["content"]) > len(content):
+                    content = fetched["content"]
+                    c_source = fetched.get("content_source") or "html_body"
+                if fetched.get("attachment_url"):
+                    att_url = fetched["attachment_url"]
+                    att_name = fetched.get("attachment_name")
+
                 posts.append({
                     "title": title,
                     "content": content,
                     "url": link,
+                    "canonical_url": canonical_url,
+                    "content_source": c_source,
                     "published_at": pub_dt,
                     "lang": lang,
                     "region": self.region,
                     "department": self.department,
                     "doc_type": self.doc_type,
+                    "attachment_url": att_url,
+                    "attachment_name": att_name,
                 })
                 if len(posts) >= limit:
                     break

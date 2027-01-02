@@ -239,7 +239,9 @@ class ClassifierAgent:
         excerpts = self._extract_excerpts(title, rich_body, limit=3)
         summary_text = "\n".join(f"{i + 1}. [원문 발췌] {s}" for i, s in enumerate(excerpts))
 
-        keywords = self._extract_rule_keywords(title, category, content=rich_body, lang=lang)
+        keywords = self._extract_rule_keywords(
+            title, category, content=content or "", lang=lang, attachment_text=attachment_text or ""
+        )
 
         return {
             "category": category,
@@ -529,6 +531,21 @@ class ClassifierAgent:
                 return "평생/직업"
         return "전체"
 
-    def _extract_rule_keywords(self, title: str, category: str, content: str = "", lang: str = "ko") -> str:
-        extracted = extract_policy_keywords(title, content=content, category=category, lang=lang, max_keywords=6)
+    def _extract_rule_keywords(
+        self,
+        title: str,
+        category: str,
+        content: str = "",
+        lang: str = "ko",
+        attachment_text: str = "",
+    ) -> str:
+        extracted = extract_policy_keywords(
+            title,
+            content=content,
+            category=category,
+            lang=lang,
+            max_keywords=6,
+            attachment_text=attachment_text,
+            keyword_mode="policy",
+        )
         return ", ".join(extracted)

@@ -14,13 +14,13 @@ import {
   Users,
   FileText,
   Layers,
-  ChevronDown,
-  ChevronUp,
   StickyNote,
   Save,
   Languages,
   Bot,
   Compass,
+  RefreshCw,
+  FileCheck2,
 } from 'lucide-react';
 import { AppSheet } from '../ui/Dialog';
 import { Button } from '../ui/Button';
@@ -41,6 +41,13 @@ const REVIEW_STATUS_OPTIONS = [
   { value: 'applied', label: '업무반영' },
 ];
 
+const CONTENT_STATUS_META = {
+  full: { label: '원문 전문', variant: 'accent' },
+  partial: { label: '핵심 발췌', variant: 'neutral' },
+  stub: { label: '원문 미수집', variant: 'outline' },
+  failed: { label: '수집 제한', variant: 'outline' },
+};
+
 export default function PolicyDetailModal({
   policy,
   onClose,
@@ -53,13 +60,22 @@ export default function PolicyDetailModal({
   onSaveWorkspaceNote,
   onNotify,
 }) {
-  const [expandedAttDocId, setExpandedAttDocId] = useState(null);
-  const showAttachmentText = Boolean(policy && expandedAttDocId === policy.id);
-
+  const [bodyTabState, setBodyTabState] = useState({ docId: null, tab: null });
   const [relatedState, setRelatedState] = useState({ docId: null, items: [] });
   const [noteDraft, setNoteDraft] = useState(null);
   const [savingNote, setSavingNote] = useState(false);
   const [aiWorking, setAiWorking] = useState(false);
+  const [fetchingFulltext, setFetchingFulltext] = useState(false);
+
+  const hasAttachmentText = Boolean(policy?.attachment_text && policy.attachment_text.trim().length >= 30);
+  const defaultBodyTab =
+    hasAttachmentText && (policy?.content_status === 'stub' || (policy?.content || '').length < 220)
+      ? 'attachment'
+      : 'web';
+  const activeBodyTab =
+    policy?.id && bodyTabState.docId === policy.id && bodyTabState.tab
+      ? bodyTabState.tab
+      : defaultBodyTab;
 
   const relatedPolicies = policy?.id && relatedState.docId === policy.id ? relatedState.items : [];
   const wsCollectionId =
@@ -118,6 +134,37 @@ export default function PolicyDetailModal({
     }
   };
 
+  const handleFetchFulltext = async () => {
+    if (!policy || fetchingFulltext || IS_STATIC_MODE) return;
+    setFetchingFulltext(true);
+    try {
+      const res = await apiFetch(`/api/documents/${policy.id}/fetch-fulltext`, { method: 'POST' });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        if (onNotify) onNotify(err.detail || '원문을 다시 가져오지 못했습니다.', 'error');
+        return;
+      }
+      const data = await res.json();
+      if (data?.document && onUpdatePolicy) {
+        onUpdatePolicy(data.document);
+      }
+      if (onNotify) {
+        const st = data?.document?.content_status;
+        if (st === 'full') {
+          onNotify('원문(및 첨부 공문서) 전문을 성공적으로 보강했습니다.', 'success');
+        } else if (st === 'partial') {
+          onNotify('원문 핵심 발췌 내용을 보강했습니다.', 'info');
+        } else {
+          onNotify('원문 사이트 접근 제한 또는 본문 미제공으로 추가 추출이 제한되었습니다.', 'info');
+        }
+      }
+    } catch {
+      if (onNotify) onNotify('원문 보강 요청 중 오류가 발생했습니다.', 'error');
+    } finally {
+      setFetchingFulltext(false);
+    }
+  };
+
   const handleLocalAiAction = async (kind) => {
     if (!policy || aiWorking || IS_STATIC_MODE) return;
     setAiWorking(true);
@@ -149,10 +196,16 @@ export default function PolicyDetailModal({
       aiConfig?.provider &&
       aiConfig.provider !== 'none'
   );
+
+  const primaryUrl =
+    policy?.canonical_url && !policy.canonical_url.includes('news.google.com')
+      ? policy.canonical_url
+      : policy?.url || '';
+
   const handleCopyLink = async () => {
-    if (!policy?.url) return;
+    if (!primaryUrl) return;
     try {
-      await navigator.clipboard.writeText(policy.url);
+      await navigator.clipboard.writeText(primaryUrl);
       if (onNotify) onNotify('원문 링크를 복사했습니다.', 'success');
     } catch {
       if (onNotify) onNotify('링크 복사에 실패했습니다.', 'error');
@@ -187,6 +240,7 @@ export default function PolicyDetailModal({
 
   const isMinistry = Boolean(policy?.source_name && policy.source_name.includes('교육부'));
   const isGlobal = Boolean(policy && policy.lang && policy.lang !== 'ko');
+  const statusMeta = CONTENT_STATUS_META[policy?.content_status || 'stub'] || CONTENT_STATUS_META.stub;
 
   return (
     <AppSheet
@@ -220,9 +274,26 @@ export default function PolicyDetailModal({
                   <span>주요 정책</span>
                 </Badge>
               )}
+              <Badge variant={statusMeta.variant} size="sm">
+                {policy.content_status === 'full' && <FileCheck2 size={10.5} />}
+                <span>{hasAttachmentText && policy.content_status === 'full' ? '원문·첨부 전문' : statusMeta.label}</span>
+              </Badge>
             </div>
 
             <div className="flex shrink-0 items-center gap-1">
+              {!IS_STATIC_MODE && (
+                <AppTooltip content="원문 및 첨부 공문서 다시 가져오기">
+                  <Button
+                    variant="ghost"
+                    size="iconSm"
+                    onClick={handleFetchFulltext}
+                    disabled={fetchingFulltext}
+                    aria-label="원문 다시 가져오기"
+                  >
+                    <RefreshCw size={15} className={fetchingFulltext ? 'animate-spin text-[var(--accent)]' : undefined} />
+                  </Button>
+                </AppTooltip>
+              )}
               <AppTooltip content={isBookmarked ? '저장 해제' : '자료 저장'}>
                 <Button
                   variant={isBookmarked ? 'active' : 'ghost'}
@@ -372,66 +443,105 @@ export default function PolicyDetailModal({
                 </div>
               )}
 
-              {/* 본문 */}
-              {cleanedBody && (
-                <div className="whitespace-pre-wrap text-[14.5px] leading-[1.82] text-[var(--text-secondary)] text-pretty-ko">
-                  {cleanedBody}
-                </div>
-              )}
-
-              {/* 첨부파일 카드 */}
-              {policy.attachment_url && (
-                <div className="flex flex-col gap-2">
-                  <a
-                    href={policy.attachment_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className={cn(
-                      'group flex items-center justify-between gap-3 rounded-[12px] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-4 py-3',
-                      'transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)]/50'
-                    )}
+              {/* 본문 · 첨부 공문서 통합 열람 영역 */}
+              <div className="flex flex-col gap-3">
+                {hasAttachmentText && (
+                  <div
+                    role="tablist"
+                    aria-label="원문 보기 전환"
+                    className="inline-flex w-fit items-center gap-1 rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-0.5"
                   >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] bg-[var(--bg-surface)] border border-[var(--border-default)] text-[var(--accent)]">
-                        <Paperclip size={14} />
-                      </span>
-                      <div className="min-w-0">
-                        <div className="truncate text-[13px] font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent)]">
-                          {policy.attachment_name || '첨부 파일 내려받기'}
-                        </div>
-                        <div className="text-[11.5px] text-[var(--text-muted)]">
-                          {policy.attachment_parse_status === 'parsed'
-                            ? '공식 기관 배포 첨부문서 · 본문 자동 추출 완료'
-                            : '공식 기관 배포 첨부문서'}
-                        </div>
-                      </div>
-                    </div>
-                    <Download size={15} className="shrink-0 text-[var(--text-muted)] group-hover:text-[var(--accent)]" />
-                  </a>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={activeBodyTab === 'web'}
+                      onClick={() => setBodyTabState({ docId: policy.id, tab: 'web' })}
+                      className={cn(
+                        'inline-flex h-7 items-center gap-1.5 rounded-[7px] px-2.5 text-[12px] font-medium transition-all',
+                        activeBodyTab === 'web'
+                          ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] font-semibold shadow-[var(--shadow-xs)]'
+                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      )}
+                    >
+                      <span>웹 본문</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={activeBodyTab === 'attachment'}
+                      onClick={() => setBodyTabState({ docId: policy.id, tab: 'attachment' })}
+                      className={cn(
+                        'inline-flex h-7 items-center gap-1.5 rounded-[7px] px-2.5 text-[12px] font-medium transition-all',
+                        activeBodyTab === 'attachment'
+                          ? 'bg-[var(--bg-surface)] text-[var(--accent)] font-semibold shadow-[var(--shadow-xs)]'
+                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      )}
+                    >
+                      <FileText size={12} />
+                      <span>첨부 공문서 전문 ({policy.attachment_text.length.toLocaleString()}자)</span>
+                    </button>
+                  </div>
+                )}
 
-                  {policy.attachment_text && (
-                    <div className="rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] overflow-hidden">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setExpandedAttDocId((curr) => (curr === policy.id ? null : policy.id))
-                        }
-                        className="flex w-full items-center justify-between gap-2 px-4 py-2.5 text-left text-[12.5px] font-semibold text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
-                      >
-                        <span className="inline-flex items-center gap-1.5">
-                          <FileText size={13} className="text-[var(--accent)]" />
-                          <span>첨부 공문서 추출 본문 ({policy.attachment_text.length.toLocaleString()}자)</span>
-                        </span>
-                        {showAttachmentText ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-                      </button>
-                      {showAttachmentText && (
-                        <div className="max-h-[300px] overflow-y-auto border-t border-[var(--border-subtle)] px-4 py-3 whitespace-pre-wrap text-[13px] leading-[1.7] text-[var(--text-secondary)]">
-                          {policy.attachment_text}
+                {activeBodyTab === 'attachment' && hasAttachmentText ? (
+                  <div className="rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 py-3.5 whitespace-pre-wrap text-[13.5px] leading-[1.78] text-[var(--text-secondary)] text-pretty-ko max-h-[520px] overflow-y-auto">
+                    {policy.attachment_text}
+                  </div>
+                ) : (
+                  <>
+                    {cleanedBody && (
+                      <div className="whitespace-pre-wrap text-[14.5px] leading-[1.82] text-[var(--text-secondary)] text-pretty-ko">
+                        {cleanedBody}
+                      </div>
+                    )}
+                    {(policy.content_status === 'stub' || policy.content_status === 'failed') &&
+                      !hasAttachmentText &&
+                      !IS_STATIC_MODE && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-[11px] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-[12px] text-[var(--text-muted)]">
+                          <span>현재 요약·안내문만 저장되어 있습니다. 원문 페이지와 첨부 공문서를 다시 조회할 수 있습니다.</span>
+                          <Button
+                            variant="secondary"
+                            size="xs"
+                            onClick={handleFetchFulltext}
+                            disabled={fetchingFulltext}
+                          >
+                            <RefreshCw size={12} className={fetchingFulltext ? 'animate-spin' : undefined} />
+                            <span>{fetchingFulltext ? '가져오는 중...' : '원문 다시 가져오기'}</span>
+                          </Button>
                         </div>
                       )}
-                    </div>
+                  </>
+                )}
+              </div>
+
+              {/* 첨부파일 다운로드 카드 */}
+              {policy.attachment_url && (
+                <a
+                  href={policy.attachment_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={cn(
+                    'group flex items-center justify-between gap-3 rounded-[12px] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-4 py-3',
+                    'transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)]/50'
                   )}
-                </div>
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] bg-[var(--bg-surface)] border border-[var(--border-default)] text-[var(--accent)]">
+                      <Paperclip size={14} />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="truncate text-[13px] font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent)]">
+                        {policy.attachment_name || '첨부 파일 내려받기'}
+                      </div>
+                      <div className="text-[11.5px] text-[var(--text-muted)]">
+                        {policy.attachment_parse_status === 'parsed'
+                          ? '공식 기관 배포 첨부문서 · 본문 자동 추출 완료'
+                          : '공식 기관 배포 첨부문서'}
+                      </div>
+                    </div>
+                  </div>
+                  <Download size={15} className="shrink-0 text-[var(--text-muted)] group-hover:text-[var(--accent)]" />
+                </a>
               )}
 
               {/* 동일 정책 교차 출처 관련 자료 */}
@@ -565,7 +675,7 @@ export default function PolicyDetailModal({
                 <span>링크 복사</span>
               </Button>
               <a
-                href={policy.url}
+                href={primaryUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex h-8 items-center justify-center gap-1.5 rounded-[9px] bg-[var(--accent)] px-3.5 text-[12.5px] font-semibold text-white shadow-[var(--shadow-xs)] transition-colors hover:bg-[var(--accent-hover)]"

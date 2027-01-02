@@ -1,12 +1,12 @@
 """
 GitHub Pages 정적 배포용 K-EPASS 데이터 스냅샷 생성기.
 
-SQLite DB(education_policy.db)의 문서·통계·키워드 연결망·보고서·수집 이력을
+SQLite DB(education_policy.db)의 문서·통계·키워드 연결망·온톨로지·보고서·수집 이력을
 프론트엔드 정적 JSON(frontend/public/data/*.json)으로 내보냅니다.
 
 사용 예시:
   python backend/export_static_site.py
-  python backend/export_static_site.py --collect --refresh-report
+  python backend/export_static_site.py --collect --enrich-limit 15 --refresh-report
 """
 
 from __future__ import annotations
@@ -27,12 +27,13 @@ if BACKEND_DIR not in sys.path:
 # 스케줄러 백그라운드 스레드 기동 방지
 os.environ.setdefault("KEPASS_DISABLE_SCHEDULER", "1")
 
-from sqlalchemy import desc, func  # noqa: E402
+from sqlalchemy import and_, desc, func, or_  # noqa: E402
 
 from agents.classifier_agent import CATEGORIES, SCHOOL_LEVELS  # noqa: E402
 from agents.keyword_engine import (  # noqa: E402
     _sanitize_stored_keywords,
     analyze_keyword_landscape,
+    export_taxonomy_payload,
     extract_policy_keywords,
 )
 from agents.report_agent import ReportAgent  # noqa: E402
@@ -45,12 +46,15 @@ from database import (  # noqa: E402
     PolicyReport,
     SessionLocal,
     init_db,
+    rebuild_fts5_index,
     utc_now,
 )
 from main import (  # noqa: E402
     TOTAL_CHANNEL_COUNT,
+    _enrich_single_document,
     _parse_groups,
     _serialize_doc,
+    _serialize_report,
     run_collection_pipeline,
 )
 
@@ -59,17 +63,6 @@ def _write_json(path: Path, payload: Any) -> int:
     text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), default=str)
     path.write_text(text, encoding="utf-8")
     return len(text.encode("utf-8"))
-
-
-def _serialize_report(report: PolicyReport) -> dict[str, Any]:
-    return {
-        "id": report.id,
-        "report_date": report.report_date,
-        "title": report.title,
-        "content": report.content,
-        "report_source": report.report_source or "rule",
-        "created_at": report.created_at.isoformat() if report.created_at else None,
-    }
 
 
 def _collect_fresh_documents(trigger_kind: str = "auto") -> dict[str, Any]:
@@ -110,6 +103,56 @@ def _collect_fresh_documents(trigger_kind: str = "auto") -> dict[str, Any]:
         db.close()
 
 
+def _enrich_backfill_documents(limit: int = 15) -> dict[str, Any]:
+    """기존 DB의 원문 미수집(stub/partial) 및 미파싱 첨부 문서를 점진적으로 보강합니다."""
+    if limit <= 0:
+        return {"scanned": 0, "updated": 0, "upgraded_to_full": 0}
+    db = SessionLocal()
+    try:
+        targets = (
+            db.query(PolicyDocument)
+            .filter(
+                or_(
+                    PolicyDocument.content_status.is_(None),
+                    PolicyDocument.content_status.in_(["stub", "partial"]),
+                    and_(
+                        PolicyDocument.attachment_url.isnot(None),
+                        PolicyDocument.attachment_url != "",
+                        or_(
+                            PolicyDocument.attachment_parse_status.is_(None),
+                            PolicyDocument.attachment_parse_status == "none",
+                        ),
+                    ),
+                )
+            )
+            .order_by(desc(PolicyDocument.published_at))
+            .limit(limit)
+            .all()
+        )
+        updated = 0
+        upgraded = 0
+        for doc in targets:
+            prev_st = doc.content_status or "stub"
+            try:
+                res = _enrich_single_document(doc, include_attachments=True, force_web=False)
+                if res["changed"]:
+                    updated += 1
+                if prev_st != "full" and res["content_status"] == "full":
+                    upgraded += 1
+            except Exception:
+                continue
+        db.commit()
+        if updated > 0:
+            rebuild_fts5_index(db)
+        return {"scanned": len(targets), "updated": updated, "upgraded_to_full": upgraded}
+    except Exception as exc:
+        db.rollback()
+        print(f"[StaticExport] Warning: backfill enrichment failed ({exc})")
+        return {"scanned": 0, "updated": 0, "upgraded_to_full": 0, "error": str(exc)}
+    finally:
+        db.close()
+
+
 def _maybe_refresh_daily_report(force: bool = False) -> bool:
     """오늘 날짜의 전체 종합 보고서가 없거나 신규 문서가 추가된 경우 자동 생성."""
     db = SessionLocal()
@@ -125,10 +168,18 @@ def _maybe_refresh_daily_report(force: bool = False) -> bool:
             return False
 
         agent = ReportAgent()
-        report_md, report_source = agent.generate_report_with_source(docs, theme="전체 종합")
+        report_md, report_source, meta_dict = agent.generate_report_bundle(
+            docs,
+            theme="전체 종합",
+            template="executive",
+            keyword_mode="policy",
+        )
+        meta_str = json.dumps(meta_dict, ensure_ascii=False)
         if existing:
             existing.content = report_md
             existing.report_source = report_source
+            existing.template_type = meta_dict.get("template_type", "executive")
+            existing.meta_json = meta_str
             existing.created_at = utc_now()
         else:
             db.add(
@@ -137,6 +188,8 @@ def _maybe_refresh_daily_report(force: bool = False) -> bool:
                     title=expected_title,
                     content=report_md,
                     report_source=report_source,
+                    template_type=meta_dict.get("template_type", "executive"),
+                    meta_json=meta_str,
                 )
             )
         db.commit()
@@ -149,6 +202,7 @@ def export_static_snapshot(
     output_dir: str | Path,
     collect: bool = False,
     refresh_report: bool = False,
+    enrich_limit: int = 0,
     trigger_event: str | None = None,
 ) -> dict[str, Any]:
     """현재 SQLite DB 스냅샷을 정적 JSON 파일 세트로 내보냅니다."""
@@ -161,8 +215,15 @@ def export_static_snapshot(
     if collect:
         collect_summary = _collect_fresh_documents(trigger_kind=trigger_kind)
 
+    enrich_summary = None
+    if enrich_limit and enrich_limit > 0:
+        enrich_summary = _enrich_backfill_documents(limit=int(enrich_limit))
+
     if refresh_report:
-        added_new = bool(collect_summary and collect_summary.get("added_count", 0) > 0)
+        added_new = bool(
+            (collect_summary and collect_summary.get("added_count", 0) > 0)
+            or (enrich_summary and enrich_summary.get("updated", 0) > 0)
+        )
         _maybe_refresh_daily_report(force=added_new)
 
     out_path = Path(output_dir)
@@ -188,9 +249,12 @@ def export_static_snapshot(
                 sanitized_kws = extract_policy_keywords(
                     doc.title or "",
                     content=doc.content or "",
+                    attachment_text=doc.attachment_text or "",
                     category=doc.category or "",
                     lang=doc.lang or "ko",
                     max_keywords=6,
+                    keyword_mode="policy",
+                    allow_category_fallback=True,
                 )
             if sanitized_kws:
                 item["keywords"] = ", ".join(sanitized_kws)
@@ -205,6 +269,19 @@ def export_static_snapshot(
             .scalar()
             or 0
         )
+        fulltext_count = (
+            db.query(func.count(PolicyDocument.id))
+            .filter(PolicyDocument.content_status == "full")
+            .scalar()
+            or 0
+        )
+        partial_count = (
+            db.query(func.count(PolicyDocument.id))
+            .filter(PolicyDocument.content_status == "partial")
+            .scalar()
+            or 0
+        )
+        stub_count = max(0, total_docs - fulltext_count - partial_count)
 
         cat_counts = db.query(PolicyDocument.category, func.count(PolicyDocument.id)).group_by(PolicyDocument.category).all()
         categories = {cat or "미분류": cnt for cat, cnt in cat_counts}
@@ -249,6 +326,9 @@ def export_static_snapshot(
             "korean_count": korean_docs,
             "global_count": global_docs,
             "parsed_attachments_count": parsed_attachments,
+            "fulltext_count": fulltext_count,
+            "partial_count": partial_count,
+            "stub_count": stub_count,
             "fts5_enabled": False,
             "categories": categories,
             "available_categories": CATEGORIES,
@@ -267,8 +347,13 @@ def export_static_snapshot(
             "generated_at": generated_at,
         }
 
-        insights_default = analyze_keyword_landscape(docs, top_n=90, min_edge=1, include_docs=False)
-        insights_with_docs = analyze_keyword_landscape(docs, top_n=90, min_edge=1, include_docs=True)
+        insights_default = analyze_keyword_landscape(
+            docs, top_n=90, min_edge=1, include_docs=False, keyword_mode="policy"
+        )
+        insights_with_docs = analyze_keyword_landscape(
+            docs, top_n=90, min_edge=1, include_docs=True, keyword_mode="policy"
+        )
+        taxonomy_payload = export_taxonomy_payload()
         reports_payload = [_serialize_report(r) for r in reports]
 
         history_payload = []
@@ -357,6 +442,7 @@ def export_static_snapshot(
             "stats.json": _write_json(out_path / "stats.json", stats_payload),
             "insights.json": _write_json(out_path / "insights.json", insights_default),
             "insights_with_docs.json": _write_json(out_path / "insights_with_docs.json", insights_with_docs),
+            "taxonomy.json": _write_json(out_path / "taxonomy.json", taxonomy_payload),
             "reports.json": _write_json(out_path / "reports.json", reports_payload),
             "autosave.json": _write_json(out_path / "autosave.json", autosave_payload),
         }
@@ -367,6 +453,7 @@ def export_static_snapshot(
             "doc_count": len(serialized_docs),
             "report_count": len(reports_payload),
             "collect": collect_summary,
+            "enrich": enrich_summary,
             "files": sizes,
         }
     finally:
@@ -386,6 +473,12 @@ def main() -> None:
         help="Run live 42-channel collection before exporting static snapshot",
     )
     parser.add_argument(
+        "--enrich-limit",
+        type=int,
+        default=0,
+        help="Gradually enrich up to N stub/partial docs and unparsed attachments before export",
+    )
+    parser.add_argument(
         "--refresh-report",
         action="store_true",
         help="Generate/refresh today's overall summary report before exporting",
@@ -401,6 +494,7 @@ def main() -> None:
         output_dir=args.output_dir,
         collect=args.collect,
         refresh_report=args.refresh_report,
+        enrich_limit=args.enrich_limit,
     )
     print(json.dumps(result, ensure_ascii=False, indent=2))
     if args.summary_json:

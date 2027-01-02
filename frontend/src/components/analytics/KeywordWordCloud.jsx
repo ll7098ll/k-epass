@@ -225,8 +225,13 @@ export default function KeywordWordCloud({
               {hoveredObj.count}건 ({hoveredObj.share}%)
             </span>
           </div>
-          <div className="text-[11.5px] text-[var(--text-muted)]">
-            {getCategoryLabel(hoveredObj.category)}
+          <div className="flex items-center gap-1.5 text-[11.5px] text-[var(--text-muted)]">
+            {hoveredObj.facet_label && (
+              <span className="rounded bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--accent)]">
+                {hoveredObj.facet_label}
+              </span>
+            )}
+            <span>{getCategoryLabel(hoveredObj.category)}</span>
           </div>
           {hoveredObj.related && hoveredObj.related.length > 0 && (
             <div className="mt-1.5 border-t border-[var(--border-subtle)] pt-1.5 text-[11px] text-[var(--text-secondary)]">

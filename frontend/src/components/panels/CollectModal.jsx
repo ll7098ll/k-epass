@@ -87,6 +87,7 @@ export default function CollectModal({
   onSaveConfig,
   onCollectNow,
   onEnrichAttachments,
+  onEnrichFulltext,
   isCollecting,
   liveProgress,
   stats,
@@ -96,6 +97,7 @@ export default function CollectModal({
   const [channelHealth, setChannelHealth] = useState(null);
   const [showHealthDetails, setShowHealthDetails] = useState(false);
   const [enriching, setEnriching] = useState(false);
+  const [enrichingFulltext, setEnrichingFulltext] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const enabled = draftOverride?.enabled ?? (config ? Boolean(config.enabled) : true);
@@ -150,6 +152,16 @@ export default function CollectModal({
       await onEnrichAttachments();
     } finally {
       setEnriching(false);
+    }
+  };
+
+  const handleEnrichFulltext = async () => {
+    if (!onEnrichFulltext || enrichingFulltext) return;
+    setEnrichingFulltext(true);
+    try {
+      await onEnrichFulltext();
+    } finally {
+      setEnrichingFulltext(false);
     }
   };
 
@@ -388,11 +400,27 @@ export default function CollectModal({
               <Activity size={13} className="text-[var(--accent)]" />
               <span>채널 헬스 모니터</span>
             </span>
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {!IS_STATIC_MODE && onEnrichFulltext && (
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  onClick={handleEnrichFulltext}
+                  disabled={enrichingFulltext || enriching || isCollecting}
+                >
+                  <FileSearch size={12} className={enrichingFulltext ? 'icon-spin' : undefined} />
+                  <span>{enrichingFulltext ? '원문 보강 중...' : '원문·첨부 일괄 보강'}</span>
+                </Button>
+              )}
               {!IS_STATIC_MODE && onEnrichAttachments && (
-                <Button variant="secondary" size="xs" onClick={handleEnrich} disabled={enriching || isCollecting}>
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  onClick={handleEnrich}
+                  disabled={enriching || enrichingFulltext || isCollecting}
+                >
                   <FileSearch size={12} className={enriching ? 'icon-spin' : undefined} />
-                  <span>{enriching ? '첨부 파싱 중...' : '첨부 HWPX/PDF 본문 추출'}</span>
+                  <span>{enriching ? '첨부 파싱 중...' : '첨부만 추출'}</span>
                 </Button>
               )}
               {channelHealth && channelHealth.monitored_count > 0 && (
@@ -422,7 +450,7 @@ export default function CollectModal({
                 </Badge>
               </div>
               <span className="text-[11.5px] text-[var(--text-muted)]">
-                첨부 본문 추출 {stats?.parsed_attachments_count ?? 0}건 · FTS5{' '}
+                원문 전문 {stats?.fulltext_count ?? 0} · 첨부 {stats?.parsed_attachments_count ?? 0}건 · FTS5{' '}
                 {stats?.fts5_enabled ? '활성' : '표준'}
               </span>
             </div>

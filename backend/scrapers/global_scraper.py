@@ -54,7 +54,9 @@ class GlobalGovScraper(BaseScraper):
             return self._fetch_rss_query()
 
     def _fetch_uk_atom(self) -> list[dict]:
-        """영국 교육부(DfE) 공식 Atom 피드 수집"""
+        """영국 교육부(DfE) 공식 Atom 피드 + gov.uk Content API 전문 수집"""
+        from parsers.article_fetcher import fetch_full_article
+
         url = "https://www.gov.uk/government/organisations/department-for-education.atom"
         posts = []
         try:
@@ -83,10 +85,26 @@ class GlobalGovScraper(BaseScraper):
                     except Exception:
                         pass
 
+                content = summary
+                c_source = "rss_summary" if len(summary) >= 120 else "fallback_stub"
+                if link:
+                    fetched = fetch_full_article(
+                        link,
+                        title=title,
+                        doc_type="press",
+                        source_name=self.source_name,
+                        timeout=7,
+                    )
+                    if fetched.get("content") and len(fetched["content"]) > len(content):
+                        content = fetched["content"]
+                        c_source = fetched.get("content_source") or "api_full"
+
                 posts.append({
                     "title": title,
-                    "content": summary or f"Official policy announcement from UK Department for Education regarding {title}.",
+                    "content": content or f"Official policy announcement from UK Department for Education regarding {title}.",
                     "url": link or "https://www.gov.uk/government/organisations/department-for-education",
+                    "canonical_url": link or "https://www.gov.uk/government/organisations/department-for-education",
+                    "content_source": c_source,
                     "published_at": published_at,
                     "lang": "en",
                     "region": self.region,
@@ -98,7 +116,9 @@ class GlobalGovScraper(BaseScraper):
             return self.fail(f"Atom 오류: {e}")
 
     def _fetch_rss_query(self) -> list[dict]:
-        """Google News RSS 기반 글로벌 교육기관 실시간 보도자료 수집 (최근 30일 제한 + 노이즈 필터)"""
+        """Google News RSS 기반 글로벌 교육기관 실시간 보도자료 수집 (+ 원문 해석/추출)"""
+        from parsers.article_fetcher import fetch_full_article
+
         query = self.source_info.get("query", "education policy")
         dated_query = query if "when:" in query else f"{query} when:30d"
         encoded_q = urllib.parse.quote(dated_query)
@@ -136,13 +156,31 @@ class GlobalGovScraper(BaseScraper):
                 if desc_elem is not None and desc_elem.text:
                     content = BeautifulSoup(desc_elem.text, 'html.parser').get_text(strip=True)
 
+                canonical_url = link
+                c_source = "rss_summary" if len(content) >= 120 else "fallback_stub"
+                fetched = fetch_full_article(
+                    link,
+                    title=title,
+                    doc_type="press",
+                    source_name=self.source_name,
+                    timeout=6,
+                )
+                if fetched.get("canonical_url"):
+                    canonical_url = fetched["canonical_url"]
+                if fetched.get("content") and len(fetched["content"]) > len(content):
+                    content = fetched["content"]
+                    c_source = fetched.get("content_source") or "html_body"
+
                 if not content:
                     content = f"Educational policy and reform update from {self.source_info['name']} ({self.source_info['country']}) regarding {title}."
+                    c_source = "fallback_stub"
 
                 posts.append({
                     "title": title,
                     "content": content,
                     "url": link,
+                    "canonical_url": canonical_url,
+                    "content_source": c_source,
                     "published_at": published_at,
                     "lang": "en",
                     "region": self.region,

@@ -75,6 +75,10 @@ export default function InsightsView({
   setGraphTopN,
   includeGraphDocs = false,
   setIncludeGraphDocs,
+  keywordMode = 'policy',
+  setKeywordMode,
+  selectedFacet = 'all',
+  setSelectedFacet,
   onResetFilters,
   onOpenPolicyById,
   onFilterFeedByKeyword,
@@ -103,7 +107,7 @@ export default function InsightsView({
     setVizMode(initialVizMode);
   }
 
-  const scopeKey = `${searchQuery.trim()}|${selectedCategory}|${selectedDocType}|${selectedRegion}|${selectedSchoolLevel}|${selectedImpactLevel}|${selectedDaysAgo ?? ''}`;
+  const scopeKey = `${searchQuery.trim()}|${selectedCategory}|${selectedDocType}|${selectedRegion}|${selectedSchoolLevel}|${selectedImpactLevel}|${selectedDaysAgo ?? ''}|${keywordMode}|${selectedFacet}`;
   const [prevScopeKey, setPrevScopeKey] = useState(scopeKey);
   if (scopeKey !== prevScopeKey) {
     setPrevScopeKey(scopeKey);
@@ -114,6 +118,7 @@ export default function InsightsView({
   const nodes = useMemo(() => trends?.network?.nodes || [], [trends]);
   const edges = useMemo(() => trends?.network?.edges || [], [trends]);
   const wordcloud = useMemo(() => trends?.wordcloud || [], [trends]);
+  const facetDist = useMemo(() => trends?.facet_distribution || [], [trends]);
 
   const selectedNodeObj = useMemo(
     () => (selectedKeyword ? nodes.find((n) => n.id === selectedKeyword) || null : null),
@@ -239,6 +244,11 @@ export default function InsightsView({
           <Badge variant="neutral" size="xs" className="tabular-nums">
             {selectedNodeObj.count}건
           </Badge>
+          {selectedNodeObj.facet_label && (
+            <Badge variant="outline" size="xs">
+              {selectedNodeObj.facet_label}
+            </Badge>
+          )}
           {selectedNodeObj.is_bridge && (
             <Badge variant="accent" size="xs">
               교량 허브
@@ -753,56 +763,127 @@ export default function InsightsView({
             aria-label="키워드 및 연관 주제 탐색"
             className="overflow-hidden rounded-[16px] border border-[var(--border-default)] bg-[var(--bg-surface)] shadow-[var(--shadow-xs)]"
           >
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-default)] px-5 py-3.5">
-              <div className="flex items-center gap-2">
-                <h2 className="text-[15px] font-bold tracking-[-0.02em] text-[var(--text-primary)]">
-                  {vizMode === 'wordcloud' ? '주요 정책 키워드 클라우드' : '연관 주제 지식 연결망'}
-                </h2>
-                <Badge variant="neutral" size="xs" className="tabular-nums">
-                  {vizMode === 'wordcloud'
-                    ? wordcloud.length > 42
-                      ? `상위 42 / ${wordcloud.length}개`
-                      : `${wordcloud.length}개`
-                    : `${nodes.length} 노드`}
-                </Badge>
-                {searchQuery.trim() && (
-                  <Badge variant="accent" size="xs">
-                    #{searchQuery.trim()}
+            <div className="flex flex-col gap-2.5 border-b border-[var(--border-default)] px-5 py-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2 className="text-[15px] font-bold tracking-[-0.02em] text-[var(--text-primary)]">
+                    {vizMode === 'wordcloud' ? '주요 정책 키워드 클라우드' : '연관 주제 지식 연결망'}
+                  </h2>
+                  <Badge variant="neutral" size="xs" className="tabular-nums">
+                    {vizMode === 'wordcloud'
+                      ? wordcloud.length > 42
+                        ? `상위 42 / ${wordcloud.length}개`
+                        : `${wordcloud.length}개`
+                      : `${nodes.length} 노드`}
                   </Badge>
-                )}
+                  {searchQuery.trim() && (
+                    <Badge variant="accent" size="xs">
+                      #{searchQuery.trim()}
+                    </Badge>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {setKeywordMode && (
+                    <div
+                      role="group"
+                      aria-label="키워드 추출 범위"
+                      className="inline-flex items-center gap-0.5 rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-0.5"
+                    >
+                      {[
+                        { id: 'policy', label: '정책 핵심어' },
+                        { id: 'broad', label: '확장 탐색' },
+                      ].map((m) => {
+                        const active = keywordMode === m.id;
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => setKeywordMode(m.id)}
+                            className={cn(
+                              'h-7 rounded-[7px] px-2.5 text-[11.5px] font-medium transition-all',
+                              active
+                                ? 'bg-[var(--bg-surface)] text-[var(--accent)] font-semibold shadow-[var(--shadow-xs)]'
+                                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                            )}
+                          >
+                            {m.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <div
+                    role="tablist"
+                    aria-label="시각화 보기 전환"
+                    className="inline-flex items-center gap-0.5 rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-0.5"
+                  >
+                    {[
+                      { id: 'wordcloud', label: '키워드', icon: Cloud },
+                      { id: 'graph', label: '연관 주제', icon: Network },
+                    ].map((tab) => {
+                      const Icon = tab.icon;
+                      const active = vizMode === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => setVizMode(tab.id)}
+                          className={cn(
+                            'relative inline-flex h-7.5 items-center gap-1.5 rounded-[7px] px-3 text-[12.5px] font-medium transition-all duration-150',
+                            active
+                              ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] font-semibold shadow-[var(--shadow-xs)]'
+                              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                          )}
+                        >
+                          <Icon size={13} className={cn('relative z-10', active && 'text-[var(--accent)]')} />
+                          <span className="relative z-10">{tab.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
 
-              <div
-                role="tablist"
-                aria-label="시각화 보기 전환"
-                className="inline-flex items-center gap-0.5 rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-0.5"
-              >
-                {[
-                  { id: 'wordcloud', label: '키워드', icon: Cloud },
-                  { id: 'graph', label: '연관 주제', icon: Network },
-                ].map((tab) => {
-                  const Icon = tab.icon;
-                  const active = vizMode === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      onClick={() => setVizMode(tab.id)}
-                      className={cn(
-                        'relative inline-flex h-7.5 items-center gap-1.5 rounded-[7px] px-3 text-[12.5px] font-medium transition-all duration-150',
-                        active
-                          ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] font-semibold shadow-[var(--shadow-xs)]'
-                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                      )}
-                    >
-                      <Icon size={13} className={cn('relative z-10', active && 'text-[var(--accent)]')} />
-                      <span className="relative z-10">{tab.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
+              {setSelectedFacet && facetDist.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="정책 키워드 패싯 필터">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedFacet('all')}
+                    className={cn(
+                      'inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-[11.5px] font-medium transition-colors',
+                      selectedFacet === 'all'
+                        ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)] font-semibold'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]'
+                    )}
+                  >
+                    <span>전체 정책어</span>
+                  </button>
+                  {facetDist.map((f) => {
+                    const active = selectedFacet === f.id;
+                    return (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setSelectedFacet(active ? 'all' : f.id)}
+                        title={f.desc}
+                        className={cn(
+                          'inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-[11.5px] font-medium transition-colors tabular-nums',
+                          active
+                            ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)] font-semibold'
+                            : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]'
+                        )}
+                      >
+                        <span>{f.label}</span>
+                        <span className="text-[10.5px] opacity-75">{f.keyword_count}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             <div

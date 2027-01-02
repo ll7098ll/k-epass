@@ -40,6 +40,7 @@ from database import (
     search_fts5_ranked,
     is_fts5_enabled,
     rebuild_fts5_index,
+    classify_content_quality,
 )
 from event_bus import event_bus
 from parsers.attachment_parser import (
@@ -47,14 +48,20 @@ from parsers.attachment_parser import (
     find_matching_story_group,
     make_story_group_id,
 )
+from parsers.article_fetcher import fetch_full_article
 from scrapers.kr_scraper import KrMinistryOfficialScraper, get_all_16_regional_scrapers
 from scrapers.global_scraper import get_all_global_scrapers
 from scrapers.extended_scrapers import get_extended_scrapers, normalize_url, EXTENDED_SOURCES_REGISTRY
 from scrapers.open_api_scrapers import get_optional_openapi_scrapers
 from agents.translate_agent import TranslationAgent
 from agents.classifier_agent import ClassifierAgent, CATEGORIES, SCHOOL_LEVELS
-from agents.report_agent import ReportAgent
-from agents.keyword_engine import analyze_keyword_landscape, extract_policy_keywords, clean_policy_text
+from agents.report_agent import ALL_REPORT_SECTIONS, REPORT_TEMPLATES, ReportAgent
+from agents.keyword_engine import (
+    analyze_keyword_landscape,
+    clean_policy_text,
+    export_taxonomy_payload,
+    extract_policy_keywords,
+)
 from agents.compare_engine import (
     build_global_comparison,
     build_policy_lifecycle,
@@ -73,7 +80,11 @@ from agents.llm_adapter import (
     test_ai_connection,
     translate_policy_with_local_ai,
 )
-from exporters.doc_exporter import export_report_to_docx_bytes, export_report_to_hwpx_bytes
+from exporters.doc_exporter import (
+    export_report_to_docx_bytes,
+    export_report_to_html_bytes,
+    export_report_to_hwpx_bytes,
+)
 
 try:
     from dotenv import load_dotenv
@@ -284,12 +295,24 @@ def _serialize_doc(
     story_peer_count: int = 0,
 ) -> dict:
     """API 및 SSE 실시간 브로드캐스트용 PolicyDocument 직렬화 헬퍼"""
+    c_status = doc.content_status
+    if not c_status:
+        c_status, _ = classify_content_quality(
+            doc.content or "",
+            doc.attachment_text or "",
+            doc.title or "",
+            source_hint=doc.content_source or "",
+        )
     payload = {
         "id": doc.id,
         "title": doc.title,
         "content": doc.content,
         "source_name": normalize_source_name(doc.source_name),
         "url": doc.url,
+        "canonical_url": doc.canonical_url or doc.url,
+        "content_status": c_status,
+        "content_source": doc.content_source or "rss",
+        "content_fetched_at": doc.content_fetched_at.isoformat() if doc.content_fetched_at else None,
         "published_at": doc.published_at.isoformat() if doc.published_at else None,
         "lang": doc.lang,
         "translated_title": doc.translated_title,
@@ -322,6 +345,29 @@ def _serialize_doc(
     if search_snippet:
         payload["search_snippet"] = search_snippet
     return payload
+
+
+def _serialize_report(report: PolicyReport) -> dict:
+    """PolicyReport 직렬화 헬퍼 (template_type 및 파싱된 meta 객체 포함)"""
+    parsed_meta: dict = {}
+    if report.meta_json:
+        try:
+            parsed_meta = json.loads(report.meta_json)
+            if not isinstance(parsed_meta, dict):
+                parsed_meta = {}
+        except Exception:
+            parsed_meta = {}
+    return {
+        "id": report.id,
+        "report_date": report.report_date,
+        "title": report.title,
+        "content": report.content,
+        "report_source": report.report_source or "rule",
+        "template_type": report.template_type or parsed_meta.get("template_type") or "executive",
+        "meta": parsed_meta,
+        "meta_json": report.meta_json,
+        "created_at": report.created_at.isoformat() if report.created_at else None,
+    }
 
 
 def _fetch_single_scraper(scraper):
@@ -502,18 +548,39 @@ def run_collection_pipeline(
                     continue
 
                 pub_at = clamp_published_at(item.get("published_at"))
+                canonical_url = normalize_url(item.get("canonical_url") or "") or None
+                effective_url = canonical_url or clean_url
 
-                # 1-b. 첨부 공문서(.hwpx / .pdf) 텍스트 안전 추출 (mock 모드는 네트워크 호출 생략)
+                # 1-b. 첨부 공문서(.hwpx / .pdf / .hwp / .docx) 텍스트 안전 추출 (mock 모드는 네트워크 호출 생략)
                 att_url = item.get("attachment_url")
                 att_name = item.get("attachment_name")
                 att_text = ""
                 att_status = "none"
                 if att_url and not mock_mode:
-                    parsed_att = fetch_and_extract_attachment(att_url, filename=att_name)
+                    parsed_att = fetch_and_extract_attachment(
+                        att_url,
+                        filename=att_name,
+                        referer=effective_url,
+                    )
                     att_status = parsed_att.get("status", "skipped")
                     att_text = parsed_att.get("text", "")
 
-                # 1-c. 교차 출처 동일 정책 스토리 그룹 매칭
+                # 1-c. 본문·첨부 원문 확보 품질 등급 판정
+                raw_content = item.get("content") or ""
+                c_status, c_source = classify_content_quality(
+                    raw_content,
+                    att_text,
+                    item.get("title") or "",
+                    source_hint=item.get("content_source") or "",
+                )
+                if att_status == "parsed" and att_text:
+                    c_status = "full"
+                    if c_source in ("", "rss"):
+                        c_source = "attachment"
+                    elif c_source != "attachment" and "attachment" not in c_source:
+                        c_source = f"{c_source}+attachment"
+
+                # 1-d. 교차 출처 동일 정책 스토리 그룹 매칭
                 matched_gid = find_matching_story_group(item["title"], story_candidates)
                 if matched_gid:
                     story_group_id = matched_gid
@@ -522,9 +589,13 @@ def run_collection_pipeline(
 
                 doc = PolicyDocument(
                     title=item["title"],
-                    content=item["content"],
+                    content=raw_content,
                     source_name=norm_source,
                     url=clean_url,
+                    canonical_url=canonical_url,
+                    content_status=c_status,
+                    content_source=c_source,
+                    content_fetched_at=utc_now() if c_status in ("full", "partial") else None,
                     published_at=pub_at,
                     lang=item.get("lang", "ko"),
                     region=item.get("region", "전국/중앙"),
@@ -1090,6 +1161,200 @@ def get_documents(
     return serialized
 
 
+def _enrich_single_document(
+    doc: PolicyDocument,
+    *,
+    include_attachments: bool = True,
+    force_web: bool = False,
+) -> dict:
+    """단일 정책 문서의 원문 본문 및 첨부 공문서를 보강하고 분류·요약·키워드를 재계산합니다."""
+    changed = False
+    web_status = "skipped"
+    att_status = doc.attachment_parse_status or "none"
+    target_url = doc.canonical_url or doc.url or ""
+
+    cur_status = doc.content_status or classify_content_quality(
+        doc.content or "",
+        doc.attachment_text or "",
+        doc.title or "",
+        source_hint=doc.content_source or "",
+    )[0]
+
+    # 1. 웹 원문 보강
+    if target_url and (force_web or cur_status != "full"):
+        res = fetch_full_article(
+            target_url,
+            title=doc.title or "",
+            doc_type=doc.doc_type or "press",
+            source_name=doc.source_name or "",
+        )
+        web_status = res.get("status", "failed")
+        resolved_canonical = normalize_url(res.get("canonical_url") or "")
+        if resolved_canonical and resolved_canonical != (doc.canonical_url or "") and "news.google.com" not in resolved_canonical:
+            doc.canonical_url = resolved_canonical
+            changed = True
+
+        fetched_body = (res.get("content") or "").strip()
+        if fetched_body and (len(fetched_body) > len((doc.content or "").strip()) + 30 or cur_status == "stub"):
+            doc.content = fetched_body
+            doc.content_source = res.get("content_source") or "html_body"
+            doc.content_fetched_at = utc_now()
+            changed = True
+
+        # 첨부 공문서 링크 신규 발견 또는 기존 잘못된 링크(HTML 페이지 자체) 교정
+        new_att_url = res.get("attachment_url")
+        new_att_name = res.get("attachment_name")
+        if new_att_url and (
+            not doc.attachment_url
+            or doc.attachment_url.rstrip("/") == (doc.url or "").rstrip("/")
+            or doc.attachment_url.rstrip("/") == (doc.canonical_url or "").rstrip("/")
+        ):
+            doc.attachment_url = new_att_url
+            doc.attachment_name = new_att_name or doc.attachment_name
+            if doc.attachment_parse_status in ("failed", "skipped"):
+                doc.attachment_parse_status = "none"
+            changed = True
+
+    # 2. 첨부 공문서 텍스트 보강 (.hwpx / .pdf / .hwp / .docx)
+    if (
+        include_attachments
+        and doc.attachment_url
+        and (force_web or not doc.attachment_text or (doc.attachment_parse_status or "none") in ("none", "failed"))
+    ):
+        att_res = fetch_and_extract_attachment(
+            doc.attachment_url,
+            filename=doc.attachment_name,
+            referer=doc.canonical_url or doc.url,
+        )
+        att_status = att_res.get("status", "skipped")
+        doc.attachment_parse_status = att_status
+        if att_status == "parsed" and att_res.get("text"):
+            doc.attachment_text = att_res["text"]
+            doc.content_fetched_at = utc_now()
+            changed = True
+
+    # 3. 원문 품질 등급 재판정 및 분류/요약/정책 키워드 갱신
+    new_c_status, new_c_source = classify_content_quality(
+        doc.content or "",
+        doc.attachment_text or "",
+        doc.title or "",
+        source_hint=doc.content_source or "",
+    )
+    if doc.attachment_parse_status == "parsed" and doc.attachment_text:
+        new_c_status = "full"
+        if new_c_source in ("", "rss", "fallback_stub"):
+            new_c_source = "attachment"
+        elif "attachment" not in new_c_source:
+            new_c_source = f"{new_c_source}+attachment"
+
+    if new_c_status != doc.content_status or new_c_source != doc.content_source:
+        doc.content_status = new_c_status
+        doc.content_source = new_c_source
+        changed = True
+
+    if changed:
+        analysis = classifier_agent.analyze_policy(
+            doc.title or "",
+            doc.content or "",
+            doc.source_name or "",
+            region=doc.region or "",
+            lang=doc.lang or "ko",
+            attachment_text=doc.attachment_text or "",
+            doc_type=doc.doc_type or "press",
+        )
+        if analysis.get("summary_3lines"):
+            doc.summary_3lines = analysis["summary_3lines"]
+        if analysis.get("budget_text"):
+            doc.budget_text = analysis["budget_text"]
+        if analysis.get("deadline_date"):
+            doc.deadline_date = analysis["deadline_date"]
+        if analysis.get("keywords"):
+            doc.keywords = analysis["keywords"]
+        if analysis.get("secondary_categories"):
+            doc.secondary_categories = analysis["secondary_categories"]
+        if analysis.get("impact_level"):
+            doc.impact_level = analysis["impact_level"]
+        if analysis.get("impact_score") is not None:
+            doc.impact_score = analysis["impact_score"]
+        if analysis.get("impact_reasons"):
+            doc.impact_reasons = analysis["impact_reasons"]
+        if doc.school_level in (None, "", "전체") and analysis.get("school_level") != "전체":
+            doc.school_level = analysis["school_level"]
+
+    return {
+        "changed": changed,
+        "web_status": web_status,
+        "attachment_status": att_status,
+        "content_status": doc.content_status or new_c_status,
+    }
+
+
+@app.post("/api/documents/enrich-fulltext")
+def enrich_documents_fulltext(
+    limit: int = Query(25, ge=1, le=100),
+    include_attachments: bool = Query(True),
+    db: Session = Depends(get_db),
+):
+    """
+    원문 미수집(stub/partial) 또는 첨부 미파싱 문서를 일괄 보강해
+    본문·첨부 전문·정책 키워드·요약·FTS5 색인을 업그레이드합니다.
+    """
+    conditions = [
+        PolicyDocument.content_status.is_(None),
+        PolicyDocument.content_status.in_(["stub", "partial"]),
+    ]
+    if include_attachments:
+        conditions.append(
+            and_(
+                PolicyDocument.attachment_url.isnot(None),
+                PolicyDocument.attachment_url != "",
+                or_(
+                    PolicyDocument.attachment_parse_status.is_(None),
+                    PolicyDocument.attachment_parse_status == "none",
+                ),
+            )
+        )
+    targets = (
+        db.query(PolicyDocument)
+        .filter(or_(*conditions))
+        .order_by(desc(PolicyDocument.published_at))
+        .limit(limit)
+        .all()
+    )
+
+    updated_cnt = 0
+    upgraded_full_cnt = 0
+    parsed_att_cnt = 0
+    failed_cnt = 0
+    for doc in targets:
+        prev_status = doc.content_status or "stub"
+        prev_att = doc.attachment_parse_status or "none"
+        try:
+            res = _enrich_single_document(doc, include_attachments=include_attachments, force_web=False)
+            if res["changed"]:
+                updated_cnt += 1
+            if prev_status != "full" and res["content_status"] == "full":
+                upgraded_full_cnt += 1
+            if prev_att != "parsed" and res["attachment_status"] == "parsed":
+                parsed_att_cnt += 1
+            if res["web_status"] == "failed" and res["attachment_status"] != "parsed":
+                failed_cnt += 1
+        except Exception:
+            failed_cnt += 1
+
+    db.commit()
+    if updated_cnt > 0:
+        rebuild_fts5_index(db)
+
+    return {
+        "scanned": len(targets),
+        "updated": updated_cnt,
+        "upgraded_to_full": upgraded_full_cnt,
+        "parsed_attachments": parsed_att_cnt,
+        "failed": failed_cnt,
+    }
+
+
 @app.get("/api/documents/{doc_id}")
 def get_document_detail(doc_id: int, db: Session = Depends(get_db)):
     """단일 정책 문서 전문 조회 API (워드클라우드·연결망 드릴다운 + 동일 스토리 관련 문서 포함)"""
@@ -1115,13 +1380,35 @@ def get_document_detail(doc_id: int, db: Session = Depends(get_db)):
                 "source_name": normalize_source_name(p.source_name),
                 "doc_type": p.doc_type or "press",
                 "published_at": p.published_at.isoformat() if p.published_at else None,
-                "url": p.url,
+                "url": p.canonical_url or p.url,
             }
             for p in peer_rows
         ]
     data = _serialize_doc(doc, story_peer_count=len(peers))
     data["related_story_docs"] = peers
     return data
+
+
+@app.post("/api/documents/{doc_id}/fetch-fulltext")
+def fetch_single_document_fulltext(doc_id: int, db: Session = Depends(get_db)):
+    """단일 정책 문서의 웹 원문과 첨부 공문서를 즉시 다시 가져와 본문·요약·키워드를 갱신합니다."""
+    doc = db.query(PolicyDocument).filter(PolicyDocument.id == doc_id).first()
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found")
+
+    res = _enrich_single_document(doc, include_attachments=True, force_web=True)
+    db.commit()
+    db.refresh(doc)
+    if res["changed"]:
+        rebuild_fts5_index(db)
+
+    return {
+        "updated": res["changed"],
+        "web_status": res["web_status"],
+        "attachment_status": res["attachment_status"],
+        "content_status": res["content_status"],
+        "document": _serialize_doc(doc),
+    }
 
 
 @app.get("/api/documents/{doc_id}/related")
@@ -1194,14 +1481,16 @@ def get_analytics_insights(
     impact_level: Optional[str] = None,
     days_ago: Optional[int] = None,
     search: Optional[str] = None,
+    keyword_mode: str = Query("policy", pattern="^(policy|broad)$"),
+    facet: Optional[str] = Query(None),
     top_n: int = Query(45, ge=10, le=200),
     min_edge: int = Query(2, ge=1, le=10),
     include_docs: bool = Query(False),
     db: Session = Depends(get_db),
 ):
     """
-    필터링된 정책 코퍼스에서 핵심 키워드를 추출하여
-    워드클라우드, 동시출현 연결망(노드·엣지·군집·중심성·선택적 문서 노드), 사실 기반 인사이트를 반환합니다.
+    필터링된 정책 코퍼스에서 정책 핵심 키워드를 추출하여
+    워드클라우드, 동시출현 연결망(노드·엣지·PMI·패싯·군집·중심성·선택적 문서 노드), 사실 기반 인사이트를 반환합니다.
     """
     query = _apply_document_filters(
         db.query(PolicyDocument),
@@ -1214,32 +1503,61 @@ def get_analytics_insights(
         search=search,
     )
     docs = query.order_by(desc(PolicyDocument.published_at)).limit(5000).all()
-    return analyze_keyword_landscape(docs, top_n=top_n, min_edge=min_edge, include_docs=include_docs)
+    return analyze_keyword_landscape(
+        docs,
+        top_n=top_n,
+        min_edge=min_edge,
+        include_docs=include_docs,
+        keyword_mode=keyword_mode,
+        facet=facet if facet and facet != "all" else None,
+    )
+
+
+@app.get("/api/keywords/taxonomy")
+def get_keyword_taxonomy():
+    """정책 키워드 온톨로지(5대 패싯 · 정준 사전 · 동의어 · 불용어) 메타데이터 조회"""
+    return export_taxonomy_payload()
 
 
 @app.post("/api/keywords/reindex")
 def reindex_policy_keywords(db: Session = Depends(get_db)):
     """
-    저장된 전체 정책 문서의 12대 영역 카테고리 및 키워드를 최신 엔진으로 일괄 재분류·재색인합니다.
+    저장된 전체 정책 문서의 12대 영역 카테고리, 정책 중심 키워드, 원문 품질 상태를 최신 엔진으로 일괄 재색인합니다.
     """
     docs = db.query(PolicyDocument).all()
     updated = 0
     recategorized = 0
     for doc in docs:
-        new_cat = classifier_agent._rule_based_category(
+        analysis = classifier_agent.analyze_policy(
             doc.title or "",
+            doc.content or "",
             doc.source_name or "",
             region=doc.region or "",
             lang=doc.lang or "ko",
+            attachment_text=doc.attachment_text or "",
+            doc_type=doc.doc_type or "press",
         )
+        new_cat = analysis.get("category") or doc.category or "초중등교육"
         extracted = extract_policy_keywords(
             doc.title or "",
             content=doc.content or "",
+            attachment_text=doc.attachment_text or "",
             category=new_cat,
             lang=doc.lang or "ko",
             max_keywords=6,
+            keyword_mode="policy",
+            allow_category_fallback=True,
         )
         new_kw = ", ".join(extracted)
+        c_status, c_source = classify_content_quality(
+            doc.content or "",
+            doc.attachment_text or "",
+            doc.title or "",
+            source_hint=doc.content_source or "",
+        )
+        if doc.attachment_parse_status == "parsed" and doc.attachment_text:
+            c_status = "full"
+
         changed = False
         if new_cat and new_cat != (doc.category or ""):
             doc.category = new_cat
@@ -1248,9 +1566,24 @@ def reindex_policy_keywords(db: Session = Depends(get_db)):
         if new_kw and new_kw != (doc.keywords or ""):
             doc.keywords = new_kw
             changed = True
+        if analysis.get("secondary_categories") and analysis["secondary_categories"] != (doc.secondary_categories or ""):
+            doc.secondary_categories = analysis["secondary_categories"]
+            changed = True
+        if analysis.get("budget_text") and not doc.budget_text:
+            doc.budget_text = analysis["budget_text"]
+            changed = True
+        if analysis.get("deadline_date") and not doc.deadline_date:
+            doc.deadline_date = analysis["deadline_date"]
+            changed = True
+        if c_status != (doc.content_status or ""):
+            doc.content_status = c_status
+            doc.content_source = c_source
+            changed = True
         if changed:
             updated += 1
     db.commit()
+    if updated > 0:
+        rebuild_fts5_index(db)
     return {
         "total_count": len(docs),
         "updated_count": updated,
@@ -1265,8 +1598,8 @@ def enrich_existing_attachments(
     db: Session = Depends(get_db),
 ):
     """
-    이미 저장된 첨부파일(.hwpx / .pdf) 보유 문서 중 미파싱 문서를 일괄 파싱하여
-    attachment_text · summary_3lines · budget_text · deadline_date · FTS5 색인을 보강합니다.
+    이미 저장된 첨부파일(.hwpx / .pdf / .hwp / .docx) 보유 문서 중 미파싱 문서를 일괄 파싱하여
+    attachment_text · summary_3lines · budget_text · deadline_date · content_status · FTS5 색인을 보강합니다.
     """
     targets = (
         db.query(PolicyDocument)
@@ -1286,11 +1619,22 @@ def enrich_existing_attachments(
     failed_cnt = 0
     skipped_cnt = 0
     for doc in targets:
-        res = fetch_and_extract_attachment(doc.attachment_url, filename=doc.attachment_name)
+        res = fetch_and_extract_attachment(
+            doc.attachment_url,
+            filename=doc.attachment_name,
+            referer=doc.canonical_url or doc.url,
+        )
         status = res.get("status", "skipped")
         doc.attachment_parse_status = status
         if status == "parsed" and res.get("text"):
             doc.attachment_text = res["text"]
+            doc.content_status = "full"
+            doc.content_source = (
+                f"{doc.content_source}+attachment"
+                if doc.content_source and "attachment" not in doc.content_source and doc.content_source not in ("rss", "fallback_stub")
+                else "attachment"
+            )
+            doc.content_fetched_at = utc_now()
             analysis = classifier_agent.analyze_policy(
                 doc.title or "",
                 doc.content or "",
@@ -1298,6 +1642,7 @@ def enrich_existing_attachments(
                 region=doc.region or "",
                 lang=doc.lang or "ko",
                 attachment_text=res["text"],
+                doc_type=doc.doc_type or "press",
             )
             if analysis.get("summary_3lines"):
                 doc.summary_3lines = analysis["summary_3lines"]
@@ -1341,6 +1686,19 @@ def get_stats(db: Session = Depends(get_db)):
         .scalar()
         or 0
     )
+    fulltext_count = (
+        db.query(func.count(PolicyDocument.id))
+        .filter(PolicyDocument.content_status == "full")
+        .scalar()
+        or 0
+    )
+    partial_count = (
+        db.query(func.count(PolicyDocument.id))
+        .filter(PolicyDocument.content_status == "partial")
+        .scalar()
+        or 0
+    )
+    stub_count = max(0, total_docs - fulltext_count - partial_count)
 
     # 카테고리별 집계
     cat_counts = db.query(PolicyDocument.category, func.count(PolicyDocument.id)).group_by(PolicyDocument.category).all()
@@ -1389,6 +1747,9 @@ def get_stats(db: Session = Depends(get_db)):
         "korean_count": korean_docs,
         "global_count": global_docs,
         "parsed_attachments_count": parsed_attachments,
+        "fulltext_count": fulltext_count,
+        "partial_count": partial_count,
+        "stub_count": stub_count,
         "fts5_enabled": is_fts5_enabled(),
         "categories": categories,
         "available_categories": CATEGORIES,
@@ -1406,28 +1767,76 @@ def get_stats(db: Session = Depends(get_db)):
     }
 
 
+@app.get("/api/reports/templates")
+def list_report_templates():
+    """보고서 스튜디오용 5종 템플릿 및 선택 가능 섹션 메타데이터를 반환합니다."""
+    return {
+        "templates": REPORT_TEMPLATES,
+        "sections": ALL_REPORT_SECTIONS,
+    }
+
+
 @app.post("/api/reports/generate")
 def generate_report_api(
     theme: Optional[str] = Query("전체 종합"),
+    template: str = Query("executive"),
     days_ago: Optional[int] = Query(None, ge=1, le=3650),
     doc_type: Optional[str] = Query(None),
     region: Optional[str] = Query(None),
     school_level: Optional[str] = Query(None),
+    impact_level: Optional[str] = Query(None),
+    keyword: Optional[str] = Query(None, description="특정 정책 의제 키워드 필터"),
     doc_ids: Optional[str] = Query(None, description="스크랩 컬렉션 맞춤 보고서용 문서 ID 쉼표 목록"),
+    collection_id: Optional[int] = Query(None, description="보관함 컬렉션 ID 기반 보고서 생성"),
+    sections: Optional[str] = Query(None, description="포함할 섹션 ID 쉼표 목록"),
     date_from: Optional[str] = Query(None, description="시작일 YYYY-MM-DD"),
     date_to: Optional[str] = Query(None, description="종료일 YYYY-MM-DD"),
+    use_local_ai: bool = Query(False, description="로컬 AI 시사점 보강 섹션 추가 여부"),
+    keyword_mode: str = Query("policy", pattern="^(policy|broad)$"),
     db: Session = Depends(get_db),
 ):
     """
-    수집 문서를 기반으로 인사이트 · 키워드 연결망 · 전기 대비 증감 · 현황 집계 보고서를 생성하는 API
+    수집 문서를 기반으로 5종 템플릿·정책 핵심 키워드·생애주기·비교·심층 원문 발췌·보관함 메모를
+    결합한 차세대 교육정책 보고서를 생성하는 API.
     """
     prev_documents = None
     explicit_ids: list[int] = []
+    collection_name_label: Optional[str] = None
     if doc_ids:
         for tok in doc_ids.split(","):
             tok = tok.strip()
             if tok.isdigit():
                 explicit_ids.append(int(tok))
+
+    # 컬렉션 ID 지정 또는 workspace_review 템플릿 기본 처리
+    if not explicit_ids and collection_id is not None:
+        col_obj = db.query(WorkspaceCollection).filter(WorkspaceCollection.id == collection_id).first()
+        if col_obj:
+            collection_name_label = col_obj.name
+        bm_rows = (
+            db.query(WorkspaceBookmark)
+            .filter(WorkspaceBookmark.collection_id == collection_id)
+            .order_by(desc(WorkspaceBookmark.updated_at))
+            .all()
+        )
+        explicit_ids = [b.doc_id for b in bm_rows]
+    elif not explicit_ids and template == "workspace_review":
+        bm_rows = db.query(WorkspaceBookmark).order_by(desc(WorkspaceBookmark.updated_at)).limit(150).all()
+        if bm_rows:
+            explicit_ids = [b.doc_id for b in bm_rows]
+
+    has_explicit_filter = bool(
+        explicit_ids
+        or collection_id is not None
+        or (theme and theme != "전체 종합")
+        or (keyword and keyword.strip())
+        or (doc_type and doc_type != "전체")
+        or (region and region != "전체")
+        or (school_level and school_level != "전체")
+        or (impact_level and impact_level != "전체")
+        or date_from
+        or date_to
+    )
 
     if explicit_ids:
         documents = (
@@ -1436,13 +1845,17 @@ def generate_report_api(
             .order_by(desc(PolicyDocument.published_at))
             .all()
         )
+    elif collection_id is not None:
+        documents = []
     else:
         query = _apply_document_filters(
             db.query(PolicyDocument),
             doc_type=doc_type,
             region=region,
             school_level=school_level,
+            impact_level=impact_level,
             days_ago=days_ago,
+            search=keyword.strip() if keyword and keyword.strip() else None,
         )
         if date_from:
             try:
@@ -1478,25 +1891,61 @@ def generate_report_api(
                 doc_type=doc_type,
                 region=region,
                 school_level=school_level,
+                impact_level=impact_level,
             ).filter(
                 PolicyDocument.published_at >= prev_start,
                 PolicyDocument.published_at < prev_end,
             )
+            if theme and theme != "전체 종합":
+                prev_q = prev_q.filter(
+                    or_(
+                        PolicyDocument.category.ilike(f"%{theme}%"),
+                        PolicyDocument.secondary_categories.ilike(f"%{theme}%"),
+                    )
+                )
             prev_documents = prev_q.limit(150).all()
 
-        # 테마에 해당하는 문서가 너무 적을 경우 동일 기간/전체 최신 문서로 보충
-        if len(documents) < 5:
+        # 명시적 필터가 전혀 없고 기간 내 자료만 0건일 때만 최신 전체 문서로 안전 폴백
+        if not documents and not has_explicit_filter:
             documents = db.query(PolicyDocument).order_by(desc(PolicyDocument.published_at)).limit(100).all()
 
     if not documents:
+        total_in_db = db.query(func.count(PolicyDocument.id)).scalar() or 0
+        if total_in_db == 0:
+            raise HTTPException(
+                status_code=409,
+                detail="수집된 정책 문서가 없습니다. 먼저 데이터 동기화(/api/collect)를 실행해 주세요.",
+            )
         raise HTTPException(
-            status_code=409,
-            detail="수집된 정책 문서가 없습니다. 먼저 데이터 동기화(/api/collect)를 실행해 주세요."
+            status_code=404,
+            detail="선택한 필터 조건에 일치하는 정책 문서가 없습니다. 기간·키워드·필터 범위를 넓혀 주세요.",
         )
 
+    # 선택 문서에 연결된 실무자 워크스페이스 메모 로드
+    doc_id_list = [d.id for d in documents if d.id is not None]
+    workspace_memos: dict[int, dict] = {}
+    if doc_id_list:
+        col_names = {c.id: c.name for c in db.query(WorkspaceCollection).all()}
+        bm_matches = (
+            db.query(WorkspaceBookmark)
+            .filter(WorkspaceBookmark.doc_id.in_(doc_id_list))
+            .all()
+        )
+        for b in bm_matches:
+            workspace_memos[b.doc_id] = {
+                "status": b.status,
+                "memo": b.memo or "",
+                "tags": b.tags or "",
+                "collection_name": col_names.get(b.collection_id, "기본 보관함"),
+            }
+
     suffixes = []
-    if explicit_ids:
+    if collection_name_label:
+        suffixes.append(f"보관함:{collection_name_label}")
+    elif explicit_ids:
         suffixes.append(f"선택 {len(documents)}건")
+    if keyword and keyword.strip():
+        suffixes.append(f"#{keyword.strip()}")
     if region and region != "전체":
         suffixes.append(region)
     if doc_type and doc_type != "전체":
@@ -1504,15 +1953,29 @@ def generate_report_api(
         suffixes.append(doc_type_map.get(doc_type, doc_type))
     if school_level and school_level != "전체":
         suffixes.append(school_level)
-    if days_ago:
+    if impact_level and impact_level != "전체":
+        suffixes.append(f"영향도 {impact_level.upper()}")
+    if date_from or date_to:
+        suffixes.append(f"{date_from or '~'}~{date_to or '현재'}")
+    elif days_ago:
         suffixes.append(f"최근 {days_ago}일")
     scope_suffix = (" · " + " / ".join(suffixes)) if suffixes else ""
     report_title_theme = f"{theme or '전체 종합'}{scope_suffix}"
 
-    report_md, report_source = report_agent.generate_report_with_source(
+    section_list = [s.strip() for s in sections.split(",") if s.strip()] if sections else None
+    ai_cfg = _get_or_create_ai_config(db) if use_local_ai else None
+
+    report_md, report_source, meta_dict = report_agent.generate_report_bundle(
         documents,
         theme=report_title_theme,
+        template=template,
         prev_documents=prev_documents,
+        sections=section_list,
+        workspace_memos=workspace_memos,
+        ai_config=ai_cfg,
+        use_local_ai=use_local_ai,
+        keyword_mode=keyword_mode,
+        focus_keyword=(keyword.strip() if keyword and keyword.strip() else (theme if theme and theme != "전체 종합" else None)),
     )
 
     today_str = datetime.date.today().strftime("%Y-%m-%d")
@@ -1521,21 +1984,25 @@ def generate_report_api(
         title=f"[{report_title_theme} 교육정책 보고서] {today_str}",
         content=report_md,
         report_source=report_source,
+        template_type=meta_dict.get("template_type", "executive"),
+        meta_json=json.dumps(meta_dict, ensure_ascii=False),
     )
     db.add(report)
     db.commit()
     db.refresh(report)
 
-    return report
+    return _serialize_report(report)
 
 
 @app.get("/api/reports/{report_id}/export")
 def export_report_file(
     report_id: int,
-    format: str = Query("hwpx", pattern="^(hwpx|docx|md)$"),
+    format: str = Query("hwpx", pattern="^(hwpx|docx|md|html)$"),
+    approval_box: bool = Query(False, description="공문서 상단 결재란 포함 여부"),
+    department: str = Query("", max_length=80, description="기관/부서 표기"),
     db: Session = Depends(get_db),
 ):
-    """저장된 보고서를 네이티브 공문서(.hwpx / .docx / .md)로 즉시 내려받습니다."""
+    """저장된 보고서를 네이티브 공문서(.hwpx / .docx / .html / .md)로 즉시 내려받습니다."""
     report = db.query(PolicyReport).filter(PolicyReport.id == report_id).first()
     if not report:
         raise HTTPException(status_code=404, detail="Report not found")
@@ -1545,11 +2012,32 @@ def export_report_file(
     quoted_fn = urllib.parse.quote(filename)
 
     if format == "hwpx":
-        raw = export_report_to_hwpx_bytes(report.title, report.report_date, report.content)
+        raw = export_report_to_hwpx_bytes(
+            report.title,
+            report.report_date,
+            report.content,
+            include_approval_box=approval_box,
+            department_label=department.strip(),
+        )
         media = "application/hwp+zip"
     elif format == "docx":
-        raw = export_report_to_docx_bytes(report.title, report.report_date, report.content)
+        raw = export_report_to_docx_bytes(
+            report.title,
+            report.report_date,
+            report.content,
+            include_approval_box=approval_box,
+            department_label=department.strip(),
+        )
         media = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    elif format == "html":
+        raw = export_report_to_html_bytes(
+            report.title,
+            report.report_date,
+            report.content,
+            meta_json=report.meta_json,
+            include_approval_box=approval_box,
+        )
+        media = "text/html; charset=utf-8"
     else:
         raw = (report.content or "").encode("utf-8")
         media = "text/markdown; charset=utf-8"
@@ -1569,7 +2057,7 @@ def get_reports(db: Session = Depends(get_db)):
     생성된 리포트 목록 조회 API
     """
     reports = db.query(PolicyReport).order_by(desc(PolicyReport.created_at)).all()
-    return reports
+    return [_serialize_report(r) for r in reports]
 
 
 @app.get("/api/reports/{report_id}")
@@ -1580,7 +2068,7 @@ def get_report_detail(report_id: int, db: Session = Depends(get_db)):
     report = db.query(PolicyReport).filter(PolicyReport.id == report_id).first()
     if not report:
         raise HTTPException(status_code=404, detail="Report not found")
-    return report
+    return _serialize_report(report)
 
 
 @app.patch("/api/reports/{report_id}")
@@ -1595,7 +2083,7 @@ def update_report(report_id: int, payload: ReportUpdatePayload, db: Session = De
         report.content = payload.content
     db.commit()
     db.refresh(report)
-    return report
+    return _serialize_report(report)
 
 
 @app.delete("/api/reports/{report_id}")

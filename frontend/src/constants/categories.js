@@ -94,3 +94,63 @@ export const SCHOOL_LEVEL_OPTIONS = [
   { value: '대학/고등교육', label: '대학·고등' },
   { value: '평생/직업', label: '평생·직업' },
 ];
+
+export const IMPACT_LEVEL_OPTIONS = [
+  { value: '전체', label: '전체 영향도' },
+  { value: 'HIGH', label: '주요 정책 (HIGH)' },
+  { value: 'MEDIUM', label: '일반 정책 (MEDIUM)' },
+  { value: 'LOW', label: '참고 동향 (LOW)' },
+];
+
+export const REPORT_TEMPLATE_OPTIONS = [
+  {
+    id: 'executive',
+    label: '종합 정책 동향 보고서',
+    shortLabel: '종합 동향',
+    description: '정책 키워드·분야 증감·심층 발췌·일정/예산·목록을 모두 담은 표준 공문서',
+    defaultSections: ['summary', 'keywords', 'distribution', 'briefs', 'deadlines_budgets', 'domestic_list', 'global_list'],
+  },
+  {
+    id: 'issue_deep_dive',
+    label: '특정 정책 의제 심층 분석',
+    shortLabel: '의제 심층',
+    description: '학술→연구→입법→교육부·시도→언론 5단계 생애주기와 심층 발췌 중심',
+    defaultSections: ['summary', 'lifecycle', 'briefs', 'deadlines_budgets', 'keywords', 'domestic_list', 'global_list'],
+  },
+  {
+    id: 'comparative',
+    label: '시도·국내외 비교 벤치마킹',
+    shortLabel: '시도·해외 비교',
+    description: '전국 시도교육청 확산 대조와 국내 vs 해외(OECD·주요국) 교차 분석',
+    defaultSections: ['summary', 'regional_compare', 'global_compare', 'keywords', 'briefs', 'domestic_list', 'global_list'],
+  },
+  {
+    id: 'one_page_brief',
+    label: '원페이지 핵심 브리핑',
+    shortLabel: '원페이지',
+    description: '결재·보고 직전 1~2쪽 분량으로 KPI·Top 5 브리프·일정/예산 압축',
+    defaultSections: ['summary', 'briefs', 'deadlines_budgets', 'keywords'],
+  },
+  {
+    id: 'workspace_review',
+    label: '보관함·실무 검토 종합',
+    shortLabel: '보관함·검토',
+    description: '스크랩한 정책과 실무자 검토 상태·메모를 단계별로 묶어 정리',
+    defaultSections: ['summary', 'workspace_memos', 'briefs', 'deadlines_budgets', 'keywords'],
+  },
+];
+
+export const REPORT_SECTION_OPTIONS = [
+  { id: 'summary', label: '요약 · 급상승 의제' },
+  { id: 'lifecycle', label: '정책 생애주기 5단계' },
+  { id: 'regional_compare', label: '시도교육청 확산·비교' },
+  { id: 'global_compare', label: '국내 vs 해외 대조' },
+  { id: 'workspace_memos', label: '보관함 검토·실무 메모' },
+  { id: 'briefs', label: '주요 정책 심층 브리프' },
+  { id: 'deadlines_budgets', label: '시행·마감 일정 & 예산' },
+  { id: 'keywords', label: '정책 키워드·연계 쌍' },
+  { id: 'distribution', label: '분야·권역별 현황' },
+  { id: 'domestic_list', label: '국내 자료 목록' },
+  { id: 'global_list', label: '국외 자료 목록' },
+];
+

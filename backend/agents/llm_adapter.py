@@ -262,3 +262,89 @@ def answer_policy_rag(question: str, context_docs: list[Any], cfg: Any) -> dict[
         "mode": "factual_extract",
         "provider": "none",
     }
+
+
+def synthesize_report_insights_with_local_ai(
+    theme: str,
+    context_docs: list[Any],
+    landscape: dict[str, Any],
+    cfg: Any,
+) -> str:
+    """
+    선택형(Opt-in) 로컬 AI로 보고서 말미의 정책 시사점·현장 대응 검토 초안을 생성합니다.
+    - cfg가 비활성화 상태이거나 zero_ai_strict_mode=True이면 호출하지 않고 빈 문자열을 반환합니다.
+    - 근거 문서 ID([#123]) 인용을 강제하며, 장애 시 보고서 생성이 중단되지 않도록 빈 문자열로 안전 폴백합니다.
+    """
+    ai_active = (
+        cfg is not None
+        and getattr(cfg, "enabled", False)
+        and not getattr(cfg, "zero_ai_strict_mode", False)
+        and getattr(cfg, "provider", "none") != "none"
+    )
+    if not ai_active or not context_docs:
+        return ""
+
+    ctx_blocks: list[str] = []
+    for d in context_docs[:8]:
+        did = getattr(d, "id", None) if not isinstance(d, dict) else d.get("id")
+        title = (
+            (getattr(d, "translated_title", None) or getattr(d, "title", ""))
+            if not isinstance(d, dict)
+            else (d.get("translated_title") or d.get("title") or "")
+        )
+        src = getattr(d, "source_name", "") if not isinstance(d, dict) else d.get("source_name", "")
+        reg = getattr(d, "region", "") if not isinstance(d, dict) else d.get("region", "")
+        budget = getattr(d, "budget_text", None) if not isinstance(d, dict) else d.get("budget_text")
+        deadline = getattr(d, "deadline_date", None) if not isinstance(d, dict) else d.get("deadline_date")
+        summary = getattr(d, "summary_3lines", None) if not isinstance(d, dict) else d.get("summary_3lines")
+        body = getattr(d, "content", "") if not isinstance(d, dict) else d.get("content", "")
+        att = getattr(d, "attachment_text", "") if not isinstance(d, dict) else d.get("attachment_text", "")
+        excerpt = (summary or body or att or "")[:550].strip()
+        meta_bits = []
+        if budget:
+            meta_bits.append(f"예산:{budget}")
+        if deadline:
+            meta_bits.append(f"기한:{deadline}")
+        meta_str = f" ({', '.join(meta_bits)})" if meta_bits else ""
+        tag = f"[#{did}] " if did else ""
+        ctx_blocks.append(f"{tag}[{src} · {reg}] {title}{meta_str}\n{excerpt}")
+
+    top_kws = [
+        f"{n.get('label')}({n.get('count')}건)"
+        for n in (landscape.get("network", {}).get("nodes", [])[:10])
+    ]
+    burst_kws = [
+        f"{b.get('keyword')}(최근7일 {b.get('recent_7d')}건)"
+        for b in (landscape.get("burst_keywords", [])[:5])
+    ]
+
+    sys_prompt = (
+        "당신은 대한민국 교육부·시도교육청 교육정책 분석관입니다. "
+        "아래 제공된 근거 문서와 정책 키워드 집계만 바탕으로 한국어 보고서 보강 초안을 작성하세요.\n"
+        "규칙:\n"
+        "1. 원문에 없는 수치·예산·시행일을 절대 추측하거나 지어내지 마세요.\n"
+        "2. 모든 핵심 사실 문장 끝에 반드시 `[#문서ID]` 형식으로 출처를 인용하세요.\n"
+        "3. 다음 3개 소제목 형식으로 간결한 개조식(- )을 작성하세요:\n"
+        "### 1. 핵심 정책 시사점\n"
+        "### 2. 시도교육청·학교 현장 검토 과제\n"
+        "### 3. 향후 주시할 일정 및 리스크"
+    )
+    user_prompt = (
+        f"보고서 주제: {theme}\n"
+        f"상위 정책 키워드: {', '.join(top_kws) or '없음'}\n"
+        f"급상승 의제: {', '.join(burst_kws) or '없음'}\n\n"
+        f"주요 근거 문서:\n" + "\n\n---\n\n".join(ctx_blocks)
+    )
+    try:
+        return _chat_complete(
+            cfg.provider,
+            cfg.base_url,
+            cfg.model_name,
+            sys_prompt,
+            user_prompt,
+            api_key=getattr(cfg, "api_key", None),
+            timeout=45,
+        )
+    except Exception:
+        return ""
+

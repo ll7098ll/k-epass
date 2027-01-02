@@ -70,7 +70,7 @@ while true; do
   rm -f _summary.json
 
   timeout "$CYCLE_TIMEOUT_SEC" python backend/export_static_site.py \
-      --collect --refresh-report --output-dir "$OUT" --summary-json _summary.json
+      --collect --enrich-limit 15 --refresh-report --output-dir "$OUT" --summary-json _summary.json
   rc=$?
   [ $rc -ne 0 ] && echo "::warning::cycle ${cycle}: collector exited with code ${rc}"
 

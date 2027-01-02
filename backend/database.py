@@ -111,6 +111,12 @@ class PolicyDocument(Base):
     impact_score = Column(Integer, default=50, index=True)     # 0~100 복합 정책 영향도 점수
     impact_reasons = Column(String(300), nullable=True)        # 점수 산출 근거 태그
 
+    # v3.5 원문 품질 추적 필드 (실제 원문 URL · 수집 상태 · 본문 출처 · 보강 시각)
+    canonical_url = Column(String(1000), nullable=True, index=True)
+    content_status = Column(String(20), default="stub", index=True)  # full | partial | stub | failed
+    content_source = Column(String(30), default="fallback_stub")     # html_body | attachment_hwpx | attachment_pdf | attachment_hwp | api_full | rss_summary | fallback_stub
+    content_fetched_at = Column(DateTime, nullable=True)
+
     # 정책 영향도 및 출처 진위 메타데이터
     impact_level = Column(String(20), default="MEDIUM", index=True)  # HIGH, MEDIUM, LOW
     target_audience = Column(String(200), nullable=True)   # 초등교원, 학부모, 학생 등
@@ -128,8 +134,53 @@ class PolicyReport(Base):
     report_date = Column(String(50), nullable=False)  # e.g., "2026-12-16"
     title = Column(String(500), nullable=False)
     content = Column(Text, nullable=False)  # Markdown 형식
-    report_source = Column(String(20), default="rule")  # llm | rule
+    report_source = Column(String(20), default="rule")  # llm | rule | hybrid_llm
+    template_type = Column(String(40), default="executive")  # executive | issue_deep_dive | comparative | one_page_brief | workspace_review
+    meta_json = Column(Text, nullable=True)  # KPI·분야·키워드·필터 구조화 JSON
     created_at = Column(DateTime, default=utc_now)
+
+
+_STUB_CONTENT_RE = re.compile(
+    r"본문\s*미수집|확인하실\s*수\s*있습니다|열람하실\s*수\s*있습니다|게시물입니다|"
+    r"보도자료입니다|상세\s*소식을\s*제공합니다|배포\s*공문서입니다|원문\s*링크에서\s*확인|"
+    r"관련\s*주요\s*추진\s*세부\s*내용입니다|Official policy announcement from|Educational policy and reform update from"
+)
+
+
+def classify_content_quality(
+    content: str | None,
+    attachment_text: str | None = None,
+    title: str | None = None,
+    source_hint: str | None = None,
+) -> tuple[str, str]:
+    """
+    문서 본문과 첨부 공문서 텍스트 길이를 바탕으로 (content_status, content_source)를 판정합니다.
+    - full: 실질 웹 본문 380자 이상 또는 첨부 공문서 추출 본문 200자 이상
+    - partial: 실질 본문 150~379자 (초록·요약 등)
+    - stub: 안내문/제목 반복/150자 미만
+    """
+    att = (attachment_text or "").strip()
+    body = (content or "").strip()
+    cleaned_body = re.sub(r"직장어린이집\s*설치의무\s*미이행\s*사업장\s*명단공표", "", body)
+    cleaned_body = re.sub(r"위반사실의\s*공표\s*\(영유아보육법\s*제?\d+조의?\d*\)", "", cleaned_body).strip()
+
+    is_placeholder = bool(_STUB_CONTENT_RE.search(cleaned_body))
+    title_norm = re.sub(r"\s+", "", title or "")
+    body_norm = re.sub(r"\s+", "", cleaned_body)
+    is_title_only = bool(title_norm and len(body_norm) <= len(title_norm) + 40 and title_norm[:18] in body_norm)
+
+    effective_body_len = 0 if (is_placeholder or is_title_only) else len(cleaned_body)
+
+    if effective_body_len >= 380:
+        return "full", source_hint or "html_body"
+    if len(att) >= 200:
+        att_src = source_hint if (source_hint and source_hint.startswith("attachment_")) else "attachment_hwpx"
+        return "full", att_src
+    if effective_body_len >= 150:
+        return "partial", source_hint or "rss_summary"
+    if len(att) >= 60:
+        return "partial", source_hint or "attachment_hwpx"
+    return "stub", source_hint or "fallback_stub"
 
 
 ALL_SOURCE_GROUPS = ("press", "research", "media", "legislation", "academic")
@@ -495,12 +546,17 @@ def init_db():
             "secondary_categories": "VARCHAR(200)",
             "impact_score": "INTEGER DEFAULT 50",
             "impact_reasons": "VARCHAR(300)",
+            "canonical_url": "VARCHAR(1000)",
+            "content_status": "VARCHAR(20) DEFAULT 'stub'",
+            "content_source": "VARCHAR(30) DEFAULT 'fallback_stub'",
+            "content_fetched_at": "DATETIME",
             "impact_level": "VARCHAR(20) DEFAULT 'MEDIUM'",
             "target_audience": "VARCHAR(200) DEFAULT '전체'",
             "analysis_source": "VARCHAR(20) DEFAULT 'rule'",
             "is_sample": "BOOLEAN DEFAULT 0",
             "doc_type": "VARCHAR(40) DEFAULT 'press'",
         }
+        added_content_status = "content_status" not in existing_cols
         for col, col_type in new_columns.items():
             if col not in existing_cols:
                 try:
@@ -510,12 +566,18 @@ def init_db():
                     print(f"[DB Init] Migration error for {col}: {e}")
 
         report_cols = [row[1] for row in conn.execute(text("PRAGMA table_info(policy_reports);"))]
-        if "report_source" not in report_cols:
-            try:
-                conn.execute(text("ALTER TABLE policy_reports ADD COLUMN report_source VARCHAR(20) DEFAULT 'rule';"))
-                print("[DB Init] Added column 'report_source' to policy_reports table.")
-            except Exception as e:
-                print(f"[DB Init] Migration error for policy_reports.report_source: {e}")
+        report_new_cols = {
+            "report_source": "VARCHAR(20) DEFAULT 'rule'",
+            "template_type": "VARCHAR(40) DEFAULT 'executive'",
+            "meta_json": "TEXT",
+        }
+        for col, col_type in report_new_cols.items():
+            if col not in report_cols:
+                try:
+                    conn.execute(text(f"ALTER TABLE policy_reports ADD COLUMN {col} {col_type};"))
+                    print(f"[DB Init] Added column '{col}' to policy_reports table.")
+                except Exception as e:
+                    print(f"[DB Init] Migration error for policy_reports.{col}: {e}")
 
         # 구버전 파편화 source_name 표준화 (US ED -> 미국 교육부 (ED) 등)
         for old_name, new_name in SOURCE_NAME_ALIASES.items():
@@ -523,6 +585,18 @@ def init_db():
                 text("UPDATE policy_documents SET source_name = :new_n WHERE source_name = :old_n;"),
                 {"new_n": new_name, "old_n": old_name},
             )
+
+        # 기존 레코드의 원문 품질 상태(content_status / content_source) 초기 분류
+        if added_content_status:
+            rows = conn.execute(
+                text("SELECT id, title, content, attachment_text FROM policy_documents;")
+            ).fetchall()
+            for r in rows:
+                c_status, c_source = classify_content_quality(r[2], r[3], title=r[1])
+                conn.execute(
+                    text("UPDATE policy_documents SET content_status = :st, content_source = :src WHERE id = :id;"),
+                    {"st": c_status, "src": c_source, "id": r[0]},
+                )
 
         # 미래 시행일/발령일 등이 published_at으로 오인 저장된 레코드 자동 보정 (기간 필터·급상승 왜곡 방지)
         now_dt = utc_now()
@@ -553,6 +627,8 @@ def init_db():
             "CREATE INDEX IF NOT EXISTS ix_policy_documents_attachment_parse_status ON policy_documents (attachment_parse_status);",
             "CREATE INDEX IF NOT EXISTS ix_policy_documents_scope ON policy_documents (scope);",
             "CREATE INDEX IF NOT EXISTS ix_policy_documents_impact_score ON policy_documents (impact_score);",
+            "CREATE INDEX IF NOT EXISTS ix_policy_documents_canonical_url ON policy_documents (canonical_url);",
+            "CREATE INDEX IF NOT EXISTS ix_policy_documents_content_status ON policy_documents (content_status);",
         ]
         for ddl in index_ddls:
             conn.execute(text(ddl))

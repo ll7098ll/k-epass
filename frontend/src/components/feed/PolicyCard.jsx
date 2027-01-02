@@ -84,7 +84,11 @@ export default function PolicyCard({
 }) {
   const displayTitle = doc.translated_title || doc.title;
   const rawBody = doc.translated_content || doc.content;
-  const previewText = stripBoilerplatePreview(rawBody, displayTitle);
+  const cleanedWebPreview = stripBoilerplatePreview(rawBody, displayTitle);
+  const previewText =
+    cleanedWebPreview.length >= 25
+      ? cleanedWebPreview
+      : stripBoilerplatePreview(doc.attachment_text || '', displayTitle);
 
   const keywords = doc.keywords
     ? doc.keywords

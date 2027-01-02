@@ -178,6 +178,8 @@ export default function App() {
   const [graphMinEdge, setGraphMinEdge] = useState(1);
   const [graphTopN, setGraphTopN] = useState(90);
   const [includeGraphDocs, setIncludeGraphDocs] = useState(false);
+  const [keywordMode, setKeywordMode] = useState('policy');
+  const [selectedFacet, setSelectedFacet] = useState('all');
 
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedSearchQuery(searchQuery), 260);
@@ -513,6 +515,8 @@ export default function App() {
       if (debouncedSearchQuery.trim()) params.append('search', debouncedSearchQuery.trim());
       params.append('top_n', String(graphTopN));
       params.append('min_edge', String(graphMinEdge));
+      params.append('keyword_mode', keywordMode || 'policy');
+      if (selectedFacet && selectedFacet !== 'all') params.append('facet', selectedFacet);
       if (includeGraphDocs) params.append('include_docs', 'true');
 
       const res = await apiFetch(`/api/analytics/insights?${params.toString()}`, {
@@ -541,6 +545,8 @@ export default function App() {
     graphMinEdge,
     graphTopN,
     includeGraphDocs,
+    keywordMode,
+    selectedFacet,
     showStatus,
   ]);
 
@@ -983,7 +989,7 @@ export default function App() {
       showStatus('정적 배포 모드에서는 첨부 공문서 일괄 파싱을 지원하지 않습니다.', 'info');
       return null;
     }
-    showStatus('첨부 공문서(HWPX/PDF) 본문을 추출하고 있습니다...', 'info');
+    showStatus('첨부 공문서(HWPX/PDF/HWP/DOCX) 본문을 추출하고 있습니다...', 'info');
     try {
       const res = await apiFetch('/api/attachments/enrich?limit=20', { method: 'POST' });
       if (!res.ok) throw new Error('enrich failed');
@@ -1000,20 +1006,67 @@ export default function App() {
     }
   }, [fetchStats, fetchDocuments, fetchMapSnapshot, fetchTrends, showStatus]);
 
+  const triggerEnrichFulltext = useCallback(async () => {
+    if (IS_STATIC_MODE) {
+      showStatus('정적 배포 모드에서는 원문 일괄 보강을 지원하지 않습니다.', 'info');
+      return null;
+    }
+    showStatus('원문 미수집 문서와 첨부 공문서를 일괄 보강하고 있습니다...', 'info');
+    try {
+      const res = await apiFetch('/api/documents/enrich-fulltext?limit=25&include_attachments=true', {
+        method: 'POST',
+      });
+      if (!res.ok) throw new Error('fulltext enrich failed');
+      const data = await res.json();
+      await Promise.all([fetchStats(), fetchDocuments(), fetchTrends()]);
+      showStatus(
+        `원문 보강 완료 — 탐색 ${data.scanned}건 중 ${data.updated}건 갱신 (전문 승격 ${data.upgraded_to_full}건 · 첨부 ${data.parsed_attachments}건)`,
+        data.updated > 0 ? 'success' : 'info'
+      );
+      return data;
+    } catch {
+      showStatus('원문·첨부 일괄 보강 중 오류가 발생했습니다.', 'error');
+      return null;
+    }
+  }, [fetchStats, fetchDocuments, fetchTrends, showStatus]);
+
   const triggerGenerateReport = async (
-    themeName = '전체 종합',
-    daysAgo = null,
-    docType = '전체',
-    region = '전체'
+    themeOrOptions = '전체 종합',
+    daysAgoArg = null,
+    docTypeArg = '전체',
+    regionArg = '전체'
   ) => {
+    const opts =
+      themeOrOptions && typeof themeOrOptions === 'object'
+        ? themeOrOptions
+        : {
+            theme: typeof themeOrOptions === 'string' ? themeOrOptions : '전체 종합',
+            daysAgo: daysAgoArg,
+            docType: docTypeArg,
+            region: regionArg,
+          };
+
+    const safeTheme = typeof opts.theme === 'string' && opts.theme.trim() ? opts.theme.trim() : '전체 종합';
     setIsGenerating(true);
-    const safeTheme = typeof themeName === 'string' ? themeName : '전체 종합';
     showStatus(`'${safeTheme}' 보고서를 편찬하고 있습니다...`, 'info');
     try {
       const params = new URLSearchParams({ theme: safeTheme });
-      if (daysAgo) params.append('days_ago', String(daysAgo));
-      if (docType && docType !== '전체') params.append('doc_type', docType);
-      if (region && region !== '전체') params.append('region', region);
+      if (opts.template) params.append('template', opts.template);
+      if (opts.keyword) params.append('keyword', opts.keyword);
+      if (opts.daysAgo) params.append('days_ago', String(opts.daysAgo));
+      if (opts.dateFrom) params.append('date_from', opts.dateFrom);
+      if (opts.dateTo) params.append('date_to', opts.dateTo);
+      if (opts.docType && opts.docType !== '전체') params.append('doc_type', opts.docType);
+      if (opts.region && opts.region !== '전체') params.append('region', opts.region);
+      if (opts.schoolLevel && opts.schoolLevel !== '전체') params.append('school_level', opts.schoolLevel);
+      if (opts.impactLevel && opts.impactLevel !== '전체') params.append('impact_level', opts.impactLevel);
+      if (opts.collectionId) params.append('collection_id', String(opts.collectionId));
+      if (Array.isArray(opts.sections) && opts.sections.length > 0) {
+        params.append('sections', opts.sections.join(','));
+      }
+      if (opts.useLocalAi) params.append('use_local_ai', 'true');
+      params.append('keyword_mode', keywordMode || 'policy');
+
       const res = await apiFetch(`/api/reports/generate?${params.toString()}`, {
         method: 'POST',
       });
@@ -1024,7 +1077,8 @@ export default function App() {
         navigateView('reports');
         showStatus('새 동향 보고서를 편찬했습니다.', 'success');
       } else {
-        showStatus('보고서를 만들지 못했습니다.', 'error');
+        const errBody = await res.json().catch(() => null);
+        showStatus(errBody?.detail || '선택한 조건으로 보고서를 만들지 못했습니다.', 'error');
       }
     } catch {
       showStatus('보고서 작성 중 오류가 발생했습니다.', 'error');
@@ -1039,11 +1093,12 @@ export default function App() {
       return;
     }
     setIsGenerating(true);
-    showStatus(`저장한 자료 ${bookmarks.length}건으로 맞춤 보고서를 편찬하고 있습니다...`, 'info');
+    showStatus(`저장한 자료 ${bookmarks.length}건으로 실무 검토 보고서를 편찬하고 있습니다...`, 'info');
     try {
       const ids = bookmarks.map((b) => b.id).join(',');
       const params = new URLSearchParams({
-        theme: `내 관심 자료 맞춤 브리핑 (${bookmarks.length}건)`,
+        theme: `내 관심 자료 실무 검토 (${bookmarks.length}건)`,
+        template: 'workspace_review',
         doc_ids: ids,
       });
       const res = await apiFetch(`/api/reports/generate?${params.toString()}`, { method: 'POST' });
@@ -1052,7 +1107,7 @@ export default function App() {
         setSelectedReport(newReport);
         await fetchReports();
         navigateView('reports');
-        showStatus('저장한 자료로 맞춤 보고서를 편찬했습니다.', 'success');
+        showStatus('저장한 자료로 실무 검토 보고서를 편찬했습니다.', 'success');
       } else {
         showStatus('맞춤 보고서 편찬에 실패했습니다.', 'error');
       }
@@ -1116,6 +1171,7 @@ export default function App() {
     setSelectedSchoolLevel('전체');
     setSelectedImpactLevel('전체');
     setSelectedDaysAgo(null);
+    setSelectedFacet('all');
     setSortOrder('latest');
     setSearchQuery('');
     setOnlyBookmarked(false);
@@ -1321,6 +1377,10 @@ export default function App() {
                     setGraphTopN={setGraphTopN}
                     includeGraphDocs={includeGraphDocs}
                     setIncludeGraphDocs={setIncludeGraphDocs}
+                    keywordMode={keywordMode}
+                    setKeywordMode={setKeywordMode}
+                    selectedFacet={selectedFacet}
+                    setSelectedFacet={setSelectedFacet}
                     onResetFilters={handleResetFilters}
                     onOpenPolicyById={openPolicyById}
                     initialStudioTab={analyticsJump.tab}
@@ -1366,11 +1426,18 @@ export default function App() {
                     onUpdateReport={handleUpdateReport}
                     onDeleteReport={handleDeleteReport}
                     bookmarksCount={bookmarks.length}
+                    bookmarks={bookmarks}
+                    collections={collections}
+                    aiConfig={aiConfig}
+                    onOpenPolicyById={openPolicyById}
                     isGenerating={isGenerating}
                     activeOpsFilters={{
                       category: selectedCategory,
                       docType: selectedDocType,
                       region: selectedRegion,
+                      schoolLevel: selectedSchoolLevel,
+                      impactLevel: selectedImpactLevel,
+                      keyword: searchQuery,
                       daysAgo: selectedDaysAgo,
                     }}
                   />
@@ -1520,7 +1587,7 @@ export default function App() {
           </Suspense>
         )}
 
-        {/* 42채널 자료 수집 제어 센터 */}
+        {/* 자료 수집 제어 센터 */}
         {isCollectModalOpen && (
           <Suspense fallback={null}>
             <CollectModal
@@ -1530,6 +1597,7 @@ export default function App() {
               onSaveConfig={saveCollectConfig}
               onCollectNow={triggerCollection}
               onEnrichAttachments={triggerEnrichAttachments}
+              onEnrichFulltext={triggerEnrichFulltext}
               isCollecting={isCollecting}
               liveProgress={liveProgress}
               stats={stats}

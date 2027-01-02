@@ -101,4 +101,33 @@
   .md-table td {
     border-bottom-color: #d1d5db !important;
   }
+
+  .markdown-report-content h2,
+  .markdown-report-content h3 {
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  .table-responsive,
+  .markdown-report-content blockquote,
+  .report-visual-digest,
+  .report-kpi-grid {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .markdown-report-content .md-doc-cite {
+    background: #f1f5f9 !important;
+    border-color: #94a3b8 !important;
+    color: #0f172a !important;
+  }
+
+  .markdown-report-content .md-link {
+    color: #1b365d !important;
+  }
+
+  .report-compare-banner {
+    display: none !important;
+  }
 }
+
